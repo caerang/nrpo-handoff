@@ -1,0 +1,648 @@
+                                        M2GRPO: Mamba-based Multi-Agent Group Relative Policy
+                                          Optimization for Biomimetic Underwater Robots Pursuit
+
+                                                             Yukai Feng*, Zhiheng Wu*, Zhengxing Wu, Senior Member, IEEE,
+                                                                          Junwen Gu, Junzhi Yu, Fellow, IEEE, Min Tan
+
+arXiv:2604.19404v1 [cs.RO] 21 Apr 2026     Abstract-- Traditional policy learning methods in                increasing attention due to their high maneuverability,
+                                        cooperative pursuit face fundamental challenges in                  low noise, and effective stealth [1], [2]. Building on these
+                                        biomimetic underwater robots, where long-horizon                    advantages, they have demonstrated wide applicability
+                                        decision making, partial observability, and inter-                  in domains such as resource exploration [3], equipment
+                                        robot coordination require both expressiveness and                  inspection [4], search-and-rescue operations [5], and eco-
+                                        stability. To address these issues, a novel frame-                  logical monitoring [6]. Compared to single-robot deploy-
+                                        work called Mamba-based multi-agent group rela-                     ments, swarms of biomimetic robots further enhance
+                                        tive policy optimization (M2GRPO) is proposed,                      efficiency and operational safety by leveraging wider
+                                        which integrates a selective state-space Mamba pol-                 coverage and collaborative decision-making, rendering
+                                        icy with group-relative policy optimization under                   them particularly suitable for complex aquatic environ-
+                                        the centralized-training and decentralized-execution                ments featuring dynamic conditions and disturbances [7],
+                                        (CTDE) paradigm. Specifically, the Mamba-based                      [8]. Among the many cooperative tasks, pursuiteva-
+                                        policy leverages observation history to capture                     sion (PE) stands out as a representative benchmark
+                                        long-horizon temporal dependencies and exploits                     for demonstrating multi-robot interaction and collabo-
+                                        attention-based relational features to encode inter-                ration, as it naturally incorporates challenges such as
+                                        agent interactions, producing bounded continuous                    long-horizon decision-making, partial observability and
+                                        actions through normalized Gaussian sampling. To                    relational coupling [9]. Consequently, it has emerged as
+                                        further improve credit assignment without sacrificing               an important touchstone for evaluating and advancing
+                                        stability, the group-relative advantages are obtained               the cooperative capabilities of underwater multi-agent
+                                        by normalizing rewards across agents within each                    systems. Moreover, the related technologies hold great
+                                        episode and optimized through a multi-agent exten-                  utility in both military and civilian domains, including
+                                        sion of GRPO, significantly reducing the demand                     missile interception, aircraft control, search and rescue,
+                                        for training resources while enabling stable and scal-              and beyond [10]­[12].
+                                        able policy updates. Extensive simulations and real-
+                                        world pool experiments across team scales and evader                   Existing research on multi-robot PE task can be
+                                        strategies demonstrate that M2GRPO consistently                     broadly divided into two categories. The first comprises
+                                        outperforms MAPPO and recurrent baselines in both                   geometric or control priors, such as dynamic game the-
+                                        pursuit success rate and capture efficiency. Overall,               ory [13], particle swarm optimization [14], and graph-
+                                        the proposed framework provides a practical and                     theoretic modeling [15]. Although effective in specific
+                                        scalable solution for cooperative underwater pursuit                scenarios, these methods rely heavily on task-specific
+                                        with biomimetic robot systems.                                      assumptions and predefined model specifications, which
+                                                                                                            substantially limit their robustness and scalability. In
+                                                                 I. Introduction                            contrast, the second category is composed of policy-
+                                                                                                            learning approaches based on multi-agent reinforcement
+                                           In recent research, biomimetic underwater robots, in-            learning (MARL), which facilitate both cooperation and
+                                                                                                            competition within the centralized training with decen-
+                                        spired by the propulsion and sensing mechanisms of ma-              tralized execution (CTDE) paradigm through shared
+                                                                                                            or individualized policies [16]­[18]. Representative al-
+                                        rine organisms such as cetaceans and fish, have attracted           gorithms include multi-agent deep deterministic policy
+                                                                                                            gradient [19], [20] and multi-agent proximal policy opti-
+                                           *These authors contributed equally.                              mization [21]. While deep reinforcement learning avoids
+                                           This work was supported in part by the National Natural Science  the need for precise system modeling and demonstrates
+                                        Foundation of China under Grant 62433021, 62373353, and in          strong adaptability across diverse environments, most
+                                        part by Youth Innovation Promotion Association CAS (2023039).       existing studies continue to rely on multilayer percep-
+                                        (Corresponding author: Zhengxing Wu.)                               trons (MLPs) as the backbone for policy and value net-
+                                           Y. Feng, Z. Wu, J. Gu and M. Tan are with the School             works, which exhibits significant limitations in practical
+                                        of Artificial Intelligence, University of Chinese Academy           applications [22]. Specifically, such networks struggle to
+                                        of Sciences, Beijing 100049, China, and also with the Key
+                                        Laboratory of Cognition and Decision Intelligence for Complex
+                                        Systems, Institute of Automation, Chinese Academy of Sciences,
+                                        Beijing 100190, China (e-mail: fengyukai2021@ia.ac.cn;
+                                        zhengxing.wu@ia.ac.cn; gujunwen2022@ia.ac.cn;
+                                        min.tan@ia.ac.cn).
+                                           Z. Wu is with Baidu Inc., Beijing 100085, China (e-
+                                        mail: wzh404.ai@gmail.com).
+                                           J. Yu is with the State Key Laboratory for Turbulence and
+                                        Complex Systems, Department of Advanced Manufacturing and
+                                        Robotics, College of Engineering, Peking University, Beijing
+                                        100871, China (e-mail: junzhi.yu@ia.ac.cn).
+(a) CTDE paradigm                               
+
+            Environment
+                                 (b) Mamba Policy Network                                         Action sampling
+                                                                                                  Integrated
+                                            Temporal Modeling
+
+a1 O1              aN ON         hti  norm  Linear               Selective         Fi                    Flattening
+                                                                   SSM                    t ,tem
+
+                                                                              Cross                      Conv1D
+                                                                            Attention
+Agent 1            Agent N                  Relational Modeling                                   H  i        Relu
+                                                                                                     t
+                                 sti
+     Update              Update       norm                        Forward                                Linear
+                                                                    SSM
+(c) MAGRPO                       pti  norm × Linear                         F + i                        Pti        V    i
+     avg Ri                                                      Backward      t ,rel                                    t
+                                                                    SSM
+R1i            i            Aij  gt   norm                                  + Addition
+               j                                                            × Concatenation
+            R      norm                                                                                          Pti        i
+                                                                                                                            t
+RGi  std Stdi (R)                                                                                    ai       (       ,  V     )
+
+                            ×G
+
+Fig. 1. Overall framework of the proposed M2GRPO algorithm, which consists of three components: (a) CTDE paradigm: centralized
+training with decentralized execution, where agents share environment information and update in parallel during training, but rely solely
+on local observations and history for independent decision-making at the execution stage; (b) Mamba Policy: a selective state-space
+architecture that models temporal dependencies with Mamba2 and relational features with BiMamba2, then fuses them via multi-head
+attention to produce expressive latent features; (c) MAGRPO: a multi-agent extension of group-relative policy optimization, where group-
+normalized advantages across parallel environments are combined with a clipped PPO objective for stable and efficient policy updates.
+
+integrate historical information in partially observable    reinforcement learning frameworks. Drawing inspiration
+and long-horizon tasks, often resulting in short-sighted    from recent advances in large-scale models, DeepSeek-
+decision-making. Moreover, in multi-agent systems with      R1, which leverages group relative policy optimization
+dynamically evolving interaction topologies, their abil-    (GRPO) to reduce computational cost and improve
+ity to capture inter-agent relationships remains severely   stability without explicit value networks [27]­[29], this
+constrained. Consequently, there is an urgent need for      work introduces multi-agent group relative policy opti-
+backbone architectures that can simultaneously model        mization (MAGRPO) for efficient policy training. The
+long temporal dependencies and naturally incorporate        algorithm extends GRPO from natural language gen-
+multi-agent interaction dynamics.                           eration without environment interaction to multi-agent
+                                                            reinforcement learning with simulation interaction. It
+   In recent years, Mamba has garnered considerable         optimizes policies using episode-level returns, generates
+attention for its selective state space model (SSM)         parallel trajectories from identical initial states, and
+paradigm and linear-time sequential recursion [23], [24].   derives relative advantages from group-averaged returns,
+Through the combination of selective scanning and           which are then updated through PPO-clip. This design
+input-dependent gating mechanisms, it not only produces     enables MAGRPO to preserve training stability without
+robust representations of long-range dependencies but       the requirement for value networks, ultimately reducing
+also maintains low computational overhead and high          the computational complexity and implementation cost
+deployment efficiency. These properties make it par-        of multi-agent training.
+ticularly suitable for resource constrained scenarios or
+tasks that require long-sequence reasoning. Unlike mem-        In summary, this paper proposes a Mamba-
+oryless static MLP mappings, recurrent selective state      based multi-agent group relative policy optimization
+updates in Mamba enable the effective integration of        (M2GRPO) algorithm as illustrated in Fig. 1, which
+historical cues, thereby capturing long-term dependen-      enhances the policy learning capability of underwater
+cies in partially observable and long-horizon tasks [25].   robot fish in collaborative pursuit tasks. The main
+Furthermore, compared with Transformers that rely on        contributions of this paper are as follows:
+quadratic-complexity self-attention, its linear-time re-
+currence substantially reduces inference latency and re-       · A Mamba-based policy network is proposed which
+source consumption, which better aligns with the de-              leverages selective state-space modeling to capture
+mands of online recursion and onboard deployment [26].            long-term temporal dependencies from local ob-
+Consequently, Mamba offers a structural solution to               servation histories, while incorporating attention-
+long-horizon credit assignment under partial observ-              enhanced interaction features to represent dynamic
+ability, while mitigating training instability from non-          relational features within a unified interaction
+stationary interactions and enabling unified policies that        framework.
+capture both temporal and interactive dynamics.
+                                                               · An extension of GRPO to multi-agent scenarios is
+   However, the introduction of temporal backbones with           developed which employs group-normalized advan-
+enhanced expressivity tends to introduce computational            tage estimation to eliminate the need for explicit
+burden, which poses new challenges to the efficiency of           value functions and complex baselines, thereby im-
+                                                                  proving training stability and scalability while sig-
+                 Servo motors                                                E  '\ e
+
+Caudal fin                       Switch                                         xe le
+              Depth sensor              Battery
+                   Pectoral fin                  Lidars              di,e       d j,e
+                                                         IMU
+          Tail compartment                                               li     lj
+                                                         Camera
+                                    Radio frequency              Pi                    '\ j,e  Pj
+
+                                          module                     '\ i,e
+
+                                 Head compartment                xi                    Rc      xj
+
+                                                                     Rc
+
+              Caudal fin                                         Fig. 3. Illustration of the pursuitevasion task with two pursuers
+                             Pectoral fin
+                                                                 Pi, Pj and one evader E. Each pursuer is assigned a perception
+Fig. 2. Mechatronic design and physical prototype of the         range Rc. The distance between the pursuit and evader is denoted
+biomimetic robot shark                                           as di,e.
+
+      nificantly reducing computational resource require-        where less maneuverable pursuers must coordinate effi-
+      ments.                                                     ciently and adapt their strategies adaptively to capture
+   · Extension simulation and real-world experiments             the agile evader. As illustrated in Fig. 3, the pursuer
+      have verified the effectiveness of the proposed            team comprises two robotic sharks with a capture radius
+      framework, demonstrating the first integration of a        of Rc and a maximum swimming speed of 0.2 m/s, while
+      Mamba-based decentralized policy with multi-agent          the evader possesses greater maneuverability than the
+      group-relative optimization for underwater multi-          pursuers, which maximum swimming speed is 0.3 m/s.
+      robot decision-making and providing new perspec-           In each episode, the pursuit is considered successful if
+      tives on intelligent cooperation in underwater envi-       the distance di,j between any pursuer Pi and the evader
+      ronments.                                                  E is less than Rc. The core of this task is to design
+                                                                 a distributed decision-making network that enables the
+                        II. Preliminaries                        pursuers to leverage cooperative advantages, compensate
+                                                                 for individual mobility deficiencies, and achieve efficient
+A. Robotic Fish Platform                                         capture.
+
+   Fig. 2 illustrates the prototype of the biomimetic                                       III. Method
+robot shark, whose external morphology is inspired by
+Negaprion brevirostris. The robot measures 0.68 m in             A. Mamba Policy
+length and has a mass of 3.3 kg, with detailed structural
+parameters reported in our previous work [30]. Similar              In this study, each agent adopts a Mamba Policy as its
+to the real shark, the robotic shark employs a multi-            policy network. This architecture is built upon selective
+joint caudal fin to perform periodic oscillations, thereby       state-space modeling, enabling the agent to effectively
+generating both thrust and yaw torque. This enables              capture long-term temporal dependencies from observa-
+excellent underwater maneuverability for executing tasks         tion histories while extracting task-relevant features for
+such as target tracking and evasive maneuvers. The               decision making. At time step t, the local observation of
+control of caudal fin oscillation is driven by a central         agent i is defined as
+pattern generator (CPG) model that outputs rhythmic
+signals to a PWM controller for servo actuation, ensuring                                   oit = [sit, gt, pti],
+smooth and coordinated tail-beating. The swimming be-
+havior is primarily modulated by the flapping frequency          where sti denotes the self-state information, gt represents
+ and offset b. Additionally, prior work [31] achieved            the evader information, and pit corresponds to the col-
+policy transfer by designing state-transition equations          lective features, which include the relative positions and
+tailored to the motion characteristics of the biomimetic         velocities of neighboring pursuers with respect to agent
+robot shark and demonstrated its effectiveness. The same         i. The policy network takes two inputs: (i) the current
+approach is adopted in this work, with methodological            local observation oit  Rd, where d is the observation
+details omitted and available in the cited reference.            dimension, and (ii) the historical observation sequence
+                                                                 hit = [oti-L, · · · , oti]  RL×d, where L is the history
+B. Problem Formulation                                           length. Based on these inputs, it outputs the parameters
+                                                                 of a Gaussian distribution, consisting of the mean µit and
+   This study addresses a multi-biomimetic robot shark           standard deviation ti, from which the continuous action
+PE task in a two-dimensional bounded environment,                ait is obtained through sampling and clipping.
+To capture temporal dependencies, the Mamba Policy                            deviation of returns, and  is a stabilization coefficient.
+
+first applies a linear transformation to the historical                       By normalizing returns across agents within each parallel
+
+observations hti, which are fed into the Mamba2 module.                       group, this design standardizes the advantage estimates,
+Built on selective state-space modeling, this module
+                                                                              thereby eliminating the need for explicit value functions
+
+leverages input-dependent gating and segmented recur-                         or global baselines, and ensuring stable credit assignment
+
+sion to efficiently capture long-range temporal features                      under multi-environment sampling.
+                                                                              Subsequently, a PPO-based clipped objective is em-
+with linear time complexity, producing the temporal                                                            ispodolleidfciyni.sedtLheaets:pre(vaioit|uosit     phoit)licdy.enTohtee
+                                                                              ployed to update the                                                             ,
+feature:                                                                      the current policy and
+                                                                              optimization objective
+              Fti,tem = Mamba2(Linear(hit))                            (1)                   [(                                                                               )]
+                                                                                         Ej,t min ji,t() Aij ,
+During batch training, temporal sequences of varying                          Li() =                                         clip(ji,t(),  1 - ,               1  +   )  Aji      ,
+                                                                                                                                                                     
+
+length are padded to a uniform size, with a padding mask                      ji,t()      (a(ji,t  |  oij,t ,  hij,t  )
+                                                                                                                       )
+applied to prevent invalid segments from affecting feature                            =  old aij,t | oij,t, hji,t         ,                                                   (6)
+
+extraction.                                                                    where ij,t() denotes the probability ratio of agent i at
+                                                                              time t in environment j, and  is the clipping threshold.
+   In addition, the current observation oit is decomposed                     By maximizing this objective, the policy can be improved
+into the self-state vector sti, the target feature gt, and the                while constraining updates within a trust region for
+collective features pit. After linear mapping and normal-                     stable learning. During centralized training, agents share
+ization, these components are concatenated and passed                         environment information and update policies in parallel
+                                                                              to promote coordination. During execution, each agent
+to the BiMamba2 module, which leverages bidirectional                         acts independently based only on its local observations
+                                                                              and history, enabling decentralized execution. Although
+temporal recursion to extract interaction features:                           no centralized critic is used, this CTDE paradigm pre-
+                                                                              serves scalability and supports real-world deployment.
+          Fti,rel  =  BiMamba2(Concat(sti ,          gt,  pit   )      (2)
+                                                               )
+
+resulting in the relational feature vector Fti,rel. Subse-
+quently, a multi-head attention mechanism is applied to
+
+integrate temporal and relational features:                    )
+                      (
+       Hti = MHA Fti,rel, Fti,tem, Fti,tem; Mti,tem , (3)                     C. Reward Design
+
+where the relational features serve as the query, temporal                       In this study, the instantaneous reward ri obtained
+                                                                              by agent i during interaction with the environment is
+features act as the key-value pairs, and Mti,tem denotes                      composed of three terms:
+the padding mask for historical observations. The fused
+                                                                                                   ri = rciap + rai ux + rsiafe,                                              (7)
+representation Hti is then passed through fully connected
+layers to generate the parameters of the action distribu-                     where rciap is the capture reward, rai ux is the auxiliary
+                                                                              guidance reward, and rsiafe is the safety reward. Mean-
+tion:                                                                         while, reward coefficients and thresholds are selected by
+
+                     µit = tanh(WµHti) ·                                      scale balancing with small-range pilot sweeps, and team
+
+                     ti = softplus(WHti) + ,                           (4)    coordination is still enforced via the team-terminating
+
+where Wµ and W are linear projection matrices,  is                            capture event under CTDE centralized value estimation
+an amplitude scaling factor, and  = 1 × 10-3 is a                             although ri is defined per agent.
+degeneration suppression term. Finally, the continuous
+                                                                                 Specifically, the capture reward rciap provides a fixed
+action ait is obtained from a Gaussian distribution ai =                      value of 12 whenever the Euclidean distance di,j between
+N (µit, ti) through sampling.                                                 a pursuer and the evader falls below the capture thresh-
+                                                                              old Rc. The auxiliary reward rai ux encourages the pursuer
+B. Policy Improvement via MAGRPO                                              to converge toward the evader and is defined as:
+
+   In the training process, a multi-agent group relative                                           rai ux = -0.35xi - xe,                                                     (8)
+policy optimization (MAGRPO) algorithm is proposed,
+which extends GRPO to the multi-agent setting. Specif-                        where xi and xe denote the position vectors of the
+ically, the system involves N agents with each agent i                        pursuer and the evader, respectively. In addition, to
+performing the same task in G parallel environments.
+Let Rji denote the average episodic return of agent i in                      ensure that the task proceeds within a safe range, a
+the j-th environment. The group-normalized advantage
+for agent i is defined as:                                                    safety reward rsiafe is introduced to penalize boundary-
+                                                                              violating behaviors:
+                                                                                          
+                                                                                          0,                                 |di| < 1.85 m
+                        Rji - Ri
+             Aji   =  Stdi(R) +          ,  j = 1, · · · , G,          (5)    rsiaf e  =  m80i(n|d(ei2| |-di  1.85),         1.85 m  |di| < 2 m                               (9)
+                                                                                                              |-4, 12),      |di|  2 m
+                                       
+
+where  Ri  =      1  G        Rji  is  the  average  return        of  agent  where |di| represents the distance between agent i and
+                  G                                                           the map boundary. This penalty increases progressively
+                         j=1
+i across G environments, Stdi(R) denotes the standard
+Algorithm 1: M2GRPO                                                                  100                                             Learned Escape
+                                                                                                      97                             Random Escape
+    Input: Environment E, policies {i }iN=1, episodes E,      Success Rate (%)                                                92
+              horizon T , parallel envs G, agents N , update                          95 93                              89
+                                                                                      90
+        iters K, stab                                                                                             87                               83
+                                                                                      85                     83
+1 for ep = 1 · · · E do                                                                                                                      78
+                                                                                      80
+2 Reset environments;
+                                                                                      75
+3 Initialize histories hi0 and returns Rgi
+4 for t = 1 · · · T do
+
+5       Each agent i samples action ait  i (· | oti, hit)
+
+6       (ot+1, {rti}iN=1)  E .step({ati}Ni=1)
+
+7       Update returns Rgi  Rgi + rti;                                               70 M2GRPO               MAPPO       HAPPO      MASAC
+
+8       Store (oti, hti, ait)
+
+9 end                                                         Fig. 4. Capture success rate of pursuers under different evader
+                                                              strategies: (i) evader with a learned policy; (ii) evader with a
+10 for g = 1 · · · G and i = 1 · · · N do                     random policy.
+
+11      Compute mean return R¯gi  Rgi /T
+
+12      Compute group-relative advantage
+
+        Aig      R¯gi - Rg                                                           25                                     Learned Escape 23
+               Stdg(R) +                                                                                                    Random Escape
+13 end                                                                               20                           21
+                                                              Average Success Steps               17         17                            20
+14 for i = 1 · · · N do                                                                                                       19
+                                                                                     15 14
+15      Freeze old policy snapshot: old,i  i                                                                             15
+
+16      for k = 1 · · · K do
+
+17      Compute ratio
+
+             gi ,t  =     i (aig,t |    ogi ,t, hgi ,t)                              10
+                         old ,i (aig,t  | ogi ,t, hgi ,t)
+        Update objective with PPO-clip:
+18
+
+             L  L - PPO-clip loss(ig,t, Aig);                                        5
+        Update parameters i                                                                M2GRPO
+19                                                                                                           MAPPO       HAPPO      MASAC
+
+20      end
+
+21 end                                                        Fig. 5. Average steps to successful capture under different evader
+                                                              strategies: (i) evader with a learned policy, (ii) evader with a
+22 end                                                        random policy.
+
+                                                                                100
+
+as the agent approaches the boundary, thereby constrain-      Success Rate (%)  95
+ing its motion range and preventing unsafe behaviors.
+                                                                                90
+D. Algorithm and Implementation Details
+                                                                                85
+   Combining the proposed policy network, optimization
+method, and reward design, the training procedure and                           80                                       M2GRPO     MHPPO
+key parameter settings are presented. Accordingly, the
+training is conducted with G = 10 parallel environments                                                                  MAPPO      MASAC
+over E = 600 episodes, each with a horizon of T =
+25. Policy optimization is based on PPO-clip, with the                          75   2                    3           4          5                     6
+clipping threshold of  = 0.2. The Adam optimizer is
+employed with a learning rate of 1 × 10-3 and gradient                                                       Number of pursuers
+norm clipping to enhance training stability. The policy
+network uses a hidden dimension of 64. In the action          Fig. 6. The success rate of the pursuit for different numbers of
+head, an amplitude scaling factor  = 2 is applied to reg-     pursuers.
+ulate the output range, and a degeneration suppression
+parameter  = 10-3 is introduced to ensures numerical          three representative baselines, and ablation studies ex-
+stability. Gaussian noise is added for exploration and        amine the contribution of key modules. In real-world ex-
+linearly annealed from 0.5 to 0, facilitating a smooth shift  periments, the learned policy is deployed on biomimetic
+from exploration to exploitation. The complete training       robot shark platforms to verify its feasibility and ef-
+procedure is summarized in Algorithm 1, and the evader        fectiveness. During testing, the evader adopts either a
+strategy is pre-trained using the DDPG method.                random strategy or a learned strategy as detailed in [32].
+
+            IV. Experiments and Discussion                    A. Simulations and Quantitative Evaluation
+
+   In this section, the proposed M2GRPO algorithm is             In the comparative experiments, three mainstream
+validated through both simulations and real-world ex-         baselines are selected to comprehensively evaluate the
+periments. In simulations, M2GRPO is evaluated against        effectiveness of the proposed M2GRPO algorithm. Their
+                                                              brief descriptions and hyperparameter settings are sum-
+                                                              marized as follows:
+   · MAPPO (Multi-agent PPO): A policy gradient                                                  TABLE I
+      algorithm with centralized critics and decentralized    Ablation results for the 2-pursuer vs. 1-evader task.
+      execution, and serves as a strong baseline in multi-
+      agent scenarios. Key hyperparameters include: clip-     Variant                     Temporal  Relational  Backbone  Rate (%) 
+      ping threshold  = 0.2, GAE decay factor  = 0.95,
+      discount factor  = 0.99, Adam optimizer with a          Full (M2GRPO + Mamba)                               Mamba       92 (0)
+      learning rate of 1 × 10-3, and K = 20 policy update     M2GRPO + Mamba no history         ×                 Mamba      86 (-6)
+      epochs.                                                 M2GRPO + Mamba no relation                  ×       Mamba     81 (-11)
+                                                              M2GRPO + MLP                      ×         ×                 66 (-26)
+   · HAPPO (Heterogeneous-agent PPO): A pol-                                                                        MLP
+      icy optimization method with per-agent trust-region
+      constraints, designed to improve the stability of       estimates, its success rate is comparatively lower.
+      policy updates and widely regarded as a strong             2) Efficiency: In the experiments shown in Fig. 5,
+      baseline. Key hyperparameters include: trust-region
+      step limit  = 0.01, discount factor  = 0.99,            the average capture steps across 100 trials are re-
+      GAE decay factor  = 0.95, Adam optimizer with a         ported. Benefiting from group relative policy optimiza-
+      learning rate of 1 × 10-3, and K = 20 policy update     tion, M2GRPO demonstrates more forward-looking plan-
+      epochs.                                                 ning of pursuit strategies, thereby requiring fewer steps
+                                                              on average in all scenarios and reflecting higher decision-
+   · MASAC (Multi-agent soft actor-critic): An                making efficiency. For the baselines, HAPPO enforces
+      entropy-regularized multi-agent algorithm that en-      per-agent trust-region constraints that ensure stable cap-
+      hances exploration and demonstrates robustness in       ture. However, the absence of explicit long-term memory
+      both sparse-reward and high-noise environments.         or sequence modeling restricts its predictive capability,
+      Key hyperparameters include: discount factor  =         leading to slightly higher step counts. In comparison,
+      0.99, temperature coefficient  = 0.2, Adam opti-        MAPPO relies on centralized value estimation to foster
+      mizer with a learning rate of 1 × 10-3, and batch       cooperative strategies. However, without temporal and
+      size 256.                                               relational encoders and under diluted credit assignment,
+                                                              it often produces suboptimal moves and redundant de-
+To validate policy performance, evaluation is conducted       cisions, which further increase the step count. With
+in terms of effectiveness, efficiency, and scalability. In    MASAC, residual randomness and noise in off-policy
+particular, effectiveness is measured by the success rate     value estimation reduce its decisiveness and cause it to
+of cooperative pursuit, efficiency by the average number      require the largest number of steps to achieve capture.
+of steps to capture, and scalability by varying the number
+of pursuers. To ensure statistical reliability, the reported     3) Scalability: Fig. 6 illustrates the impact of scaling
+results are averaged over 100 independent trials, with        pursuers from two to six on success rate. The results
+agent initial positions randomized at the beginning of        demonstrate that by integrating multi-head attention
+each trial.                                                   over temporal and relational features to efficiently ex-
+                                                              tract long-horizon history and inter-agent interactions,
+   1) Effectiveness: Fig. 4 illustrates the comparison be-    M2GRPO consistently achieves the highest success rate
+tween four methods under two evader strategies in terms       by maintaining strong representational capacity and
+of success rate. Among the compared methods, M2GRPO           coordinated decision-making as the number of agents
+attains overall success rates of 97% and 93% in the two       increases. In comparison, MAPPO demonstrates strong
+scenarios and outperforms all baselines. This advantage       scalability by leveraging parameter sharing, while the in-
+is primarily attributed to its joint modeling of temporal     corporation of a stable clipping mechanism and general-
+and relational features, which enables more effective         ized advantage estimation within the policy optimization
+coordination among pursuers and enhanced forecasting          framework further enhances its robustness, leading to
+of the evaderns motion intent. Among the baselines,           performance that ranks second only to M2GRPO. By
+HAPPO emerges as the closest competitor to M2GRPO             contrast, the non-sharing variant MHPPO incurs lin-
+by enforcing per-agent trust-region constraints, which en-    early increasing training overhead and model size as the
+sure monotonic policy improvement and stable training.        number of agents grows, resulting in weaker scalability
+However, the absence of long-horizon temporal modeling        than the former two methods. Finally, MASAC assigns
+leads to a slight reduction in overall success rate. In ad-   each agent an independent actor coupled with a central-
+dition, MAPPO leverages centralized value estimation to       ized critic, which exacerbates the challenges of credit
+promote cooperation and achieves effective pursuit. Nev-      assignment and function approximation as the agent
+ertheless, the lack of memory units makes it susceptible      population scales, thereby inducing training instability
+to unstable training and suboptimal convergence. As an        and sample inefficiency, and ultimately resulting in the
+off-policy entropy-regularized approach, MASAC enables        weakest overall performance.
+sufficient exploration during the early stage of training.
+However, its reliance on target entropy introduces resid-     B. Ablation study
+ual randomness in later stages. Combined with the non-
+stationarity of multi-agent environments and noisy value         To assess the contribution of each component, we
+                                                              conduct the ablation study by progressively remov-
+                                                              ing or modifying modules: (i) dropping the tempo-
+                                                       E                         E          E
+                                            P1                          P1
+                                                                                              P1
+                                                   P2                   P2                            P2
+                                                (a) t = 3.84 s
+                                                                        (b) t = 9.63 s      (c) t = 15.10 s
+                                                        P1
+                                                 E                      P1                  P1
+                                                                                    P2             P2
+                                                                P2
+                                                                          E                       E
+                                               (d) t = 19.94 s                                    (f) t = 28.60 s
+                                                                           (e) t = 23.54 s
+
+                                  Fig. 7. Snapshots of the cooperative pursuit experiment for bionic underwater robots
+
+                          Evader  Pursuer1      Pursuer2                C. Experiments and Qualitative Analysis
+
+X position (m)  2                                                          To evaluate the effectiveness of the learned policy,
+                                                                        underwater PE experiments are conducted using three
+                1                                                       biomimetic robot sharks. The experiments are carried
+                                                                        out in an indoor pool with dimensions of 4 m × 4 m.
+                0                                                       Each robotic shark is equipped with a radio frequency
+                                                                        communication module and a motion control unit to
+                -1                                                      enable real-time information reception and processing.
+                                                                        At the beginning of each trial, the initial positions and
+                -2  0  5  10      15        20  25                  30  orientations of all robots are randomly assigned, with
+                                                                        the coordinate origin defined at the pool center. Fig. 7
+                                  (a)           Episode time (s)        illustrates the entire process of a cooperative pursuit
+                                                                        during the experiment. The movement directions of the
+                          Evader  Pursuer1      Pursuer2                pursuers are indicated by arrows, with the green one
+                                                                        denoting pursuer P1 and the blue one denoting pursuer
+Y position (m)  2                                                       P2. The capture radius Rc of each pursuer is depicted
+                                                                        as a black circle. When the distance between a pursuer
+                1                                                       and the evader satisfies di,e  0.3 m, the circle turns
+                                                                        red, indicating a successful capture. In contrast, when
+                0                                                       the distance lies within 0.3 m < di,e  0.5 m, the circle
+                                                                        turns yellow, signaling that the capture is imminent.
+                -1
+                                                                           For clarity, one representative experiment is presented
+                -2  0  5  10      15        20  25                  30  to analyze the general characteristics of the learned
+                                                                        policy. In the initial stage, as illustrated in Figs. 7(a)­(b),
+                                  (b)           Episode time (s)        pursuers P1 and P2 employed a straightforward pursuit
+                                                                        strategy to rapidly approach the evader. As the task
+Fig. 8. Positional relationship between the evader and the pur-         progressed, the evader is gradually driven toward the
+suers.                                                                  corner of the pool. At the stage illustrated in Fig. 7(c),
+                                                                        the sensing circle of pursuer P1 turns yellow, which in-
+ral modeling branch, (ii) removing interaction encod-                   dicates that a capture is imminent. However, the evader
+ing, and (iii) replacing the Mamba backbone with                        leveraged its high maneuverability to escape from the
+a plain MLP. As shown in Table I, the complete                          corner, as illustrated in Fig. 7(d). In the subsequent
+model (M2GRPO+Mamba) achieves the strongest per-                        stage, Fig. 7(e) demonstrates that pursuers P1 and P2
+formance. Notably, among the variants, removing in-                     adjusted their strategy, transitioning from direct chasing
+teraction encoding leads to the most significant degra-                 to a two-sided encirclement to initiate the second pursuit.
+dation, demonstrating the essential role of relational                  Ultimately, as shown in Fig. 7(f), the evader is once again
+encoders. Furthermore, disabling temporal modeling also                 confined to the corner region and is successfully captured
+leads to performance degradation, confirming the advan-                 by pursuer P2.
+tage of leveraging observation history for long-horizon
+prediction. In addition, substituting the selective state-
+space (Mamba) backbone with a standard MLP leads to
+further decline, highlighting the importance of the back-
+bonens temporal expressivity. In summary, the ablation
+study confirms that temporal modeling and interaction
+encoding are critical for cooperation, and that group-
+relative optimization with the Mamba backbone achieves
+promising performance.
+              2.2                                                strong baselines. Furthermore, ablation studies confirm
+                                                                 the necessity of both temporal and relational model-
+              2                  Evader-Pursuer1 distance        ing, with the Mamba backbone playing a pivotal role
+                                                                 in performance gains. Overall, this work proposes a
+              1.8                Evader-Pursuer2 distance        novel training framework for cooperative operations of
+                                                                 biomimetic underwater robots, which holds significant
+Distance (m)  1.6                                                application value for underwater inspection, environmen-
+                                                                 tal exploration, and emergency response.
+              1.4
+                                                                    Future research will extend the algorithm to fully
+              1.2                                                three-dimensional aquatic environments, integrate on-
+                                                                 board perception and communication for end-to-end pol-
+              1                                                  icy learning, and explore model-based or world-model
+                                                                 reinforcement learning to enhance sample efficiency.
+              0.8
+
+              0.6
+
+              0.4
+
+              0.2  0  5  10  15  20            25          30
+
+                             Episode time (s)
+
+Fig. 9. Distance variation between the evader and the pursuers.
+
+   For quantitative analysis, Fig. 8 and Fig. 9 illustrate                                   References
+the variations of the agentsnpositions along the x-axis
+and y-axis, as well as the distance relationships between         [1] Z. Cui, L. Li, Y. Wang, Z. Zhong, and J. Li, "Review of
+pursuers and the evader. As shown in Fig. 8, the pursuer               research and control technology of underwater bionic robots,"
+team initially attempted to approach the evader along                  Intell. Mar. Technol. Syst., vol. 1, no. 1, p. 7, 2023.
+both x-axis and y-axis. However, shown in Fig. 9, due to
+the evaderns superior maneuverability, the direct pursuit         [2] T. Wang, H.-J. Joo, S. Song, W. Hu, C. Keplinger, and M.
+strategy is unable to reduce the distance before 9.3 s. As             Sitti, "A versatile jellyfish-like robotic platform for effective
+the evader is gradually cornered, the distance between                 underwater propulsion and manipulation," Sci. Adv., vol. 9,
+pursuer P1 and the evader decreased and reached a                      no. 15, p. eadg0292, 2023.
+minimum at 14.5 s, which indicates a high likelihood
+of capture. Nevertheless, the evader successfully escaped         [3] G. Li, T.-W. Wong, B. Shih, C. Guo, L. Wang, J. Liu, T.
+by exploiting its maneuverability and adaptive evasion                 Wang, X. Liu, J. Yan, B. Wu, et al., "Bioinspired soft robots
+strategy, extending the distance to the pursuers. At                   for deep-sea exploration," Nat. Commun., vol. 14, no. 1, p.
+26 s, the pursuer team adjusted its strategy, with P1                  7097, 2023.
+shifting to an interception role while P2 carried out the
+capture attempt. In the final stage, through cooperative          [4] O. Xie, C. Zhang, C. Shen, Y. Li, and D. Zhou, "Study on
+coordination, the trajectory of the evader is encircled                the hydrodynamic performance of a self-propelled robot fish
+along the x-axis and continuous compression along the                  swimming in pipelines environment," Ocean Eng., vol. 309, p.
+y-axis by the pursuers, which resulted in a successful                 118356, 2024.
+capture. This process demonstrates the feasibility and
+adaptability of the learned pursuit strategy in dynamic           [5] K. Iguchi, T. Shimooka, S. Uchikai, Y. Konno, H. Tanaka, Y.
+environments.                                                          Ikemoto, and J. Shintake, "Agile robotic fish based on direct
+                                                                       drive of continuum body," npj Robot., vol. 2, no. 1, p. 7, 2024.
+           V. Conclusion and Future Work
+                                                                  [6] F. Berlinger, M. Gauci, and R. Nagpal, "Implicit coordination
+   In this work, a novel framework, M2GRPO, is                         for 3D underwater collective behaviors in a fish-inspired robot
+proposed, which integrates a Mamba-based temporal-                     swarm," Sci. Robot., vol. 6, no. 50, p. eabd8668, 2021.
+relational policy network with a group-relative optimiza-
+tion scheme under the CTDE paradigm, enabling effi-               [7] Y. Yang, Y. Xiao, and T. Li, "A survey of autonomous under-
+cient and stable training with both expressive representa-             water vehicle formation: Performance, formation control, and
+tional capacity and high training efficiency. Specifically,            communication capability," IEEE Commun. Surv. Tutor., vol.
+the Mamba policy captures long-horizon temporal depen-                 23, no. 2, pp. 815­841, 2021.
+dencies and encodes relational features, while multi-head
+attention fuses these representations and maps them               [8] W. Cai, Z. Liu, M. Zhang, and C. Wang, "Cooperative artificial
+to Gaussian distributions for generating continuous and                intelligence for underwater robotic swarm," Robot. Auton.
+bounded actions. On the optimization side, M2GRPO                      Syst., vol. 164, p. 104410, 2023.
+extends group relative policy optimization to multi-agent
+settings by normalizing trajectory rewards across parallel        [9] E. Antonio, I. Becerra, and R. Murrieta-Cid, "Approximate
+groups, enabling efficient credit assignment without ex-               methods for visibility-based pursuit-evasion," IEEE Trans.
+plicit value functions while preserving PPO-clip stability.            Robot., early access, 2024.
+The effectiveness of the proposed framework has been
+validated through extensive simulations and real-world           [10] A. Xi, Y. Cai, Y. Deng, and H. Jiang, "Zero-sum differential
+experiments, where M2GRPO consistently outperforms                     game guidance law for missile interception engagement via
+                                                                       neuro-dynamic programming," Proc. Inst. Mech. Eng., Part
+                                                                       G: J. Aerosp. Eng., vol. 237, no. 14, pp. 3352­3366, 2023.
+
+                                                                 [11] W. Liu, J. Hu, H. Zhang, M. Y. Wang, and Z. Xiong, "A novel
+                                                                       graph-based motion planner of multi-mobile robot systems
+                                                                       with formation and obstacle constraints," IEEE Trans. Robot.,
+                                                                       vol. 40, pp. 714­728, 2023.
+
+                                                                 [12] E. Lozano, I. Becerra, U. Ruiz, L. Bravo, and R. Murrieta-
+                                                                       Cid, "A visibility-based pursuit-evasion game between two
+                                                                       nonholonomic robots in environments with obstacles," Auton.
+                                                                       Robots, vol. 46, no. 2, pp. 349­371, 2022.
+
+                                                                 [13] Y. Xu, H. Yang, B. Jiang, and M. M. Polycarpou, "Multiplayer
+                                                                       pursuit-evasion differential games with malicious pursuers,"
+                                                                       IEEE Trans. Autom. Control, vol. 67, no. 9, pp. 4939­4946,
+                                                                       2022.
+
+                                                                 [14] N. Geng, Z. Chen, Q. A. Nguyen, and D. Gong, "Particle
+                                                                       swarm optimization algorithm for the optimization of rescue
+                                                                       task allocation with uncertain time constraints," Complex
+                                                                       Intell. Syst., vol. 7, no. 2, pp. 873­890, 2021.
+
+                                                                 [15] X. Zeng, L. Yang, Y. Zhu, and F. Yang, "Comparison of
+                                                                       two optimal guidance methods for the long-distance orbital
+                                                                       pursuit-evasion game," IEEE Trans. Aerosp. Electron. Syst.,
+                                                                       vol. 57, no. 1, pp. 521­539, 2020.
+[16] Z. Zhang, X. Wang, Q. Zhang, and T. Hu, "Multi-robot                    optimization in medical image segmentation," arXiv preprint
+      cooperative pursuit via potential field-enhanced reinforcement         arXiv:2506.18679, 2025.
+      learning," in Proc. IEEE Int. Conf. Robot. Autom. (ICRA),
+      2022, pp. 8808­8814.                                             [25] T. Dao and A. Gu, "Transformers are SSMs: Generalized
+                                                                             models and efficient algorithms through structured state space
+[17] M. Kouzeghar, Y. Song, M. Meghjani, and R. Bouffanais,                  duality," arXiv preprint arXiv:2405.21060, 2024.
+      "Multi-target pursuit by a decentralized heterogeneous UAV
+      swarm using deep multi-agent reinforcement learning," in         [26] R. Özçelik, S. de Ruiter, E. Criscuolo, and F. Grisoni, "Chem-
+      Proc. IEEE Int. Conf. Robot. Autom. (ICRA), 2023, pp. 3289­            ical language modeling with structured state space sequence
+      3295.                                                                  models," Nat. Commun., vol. 15, no. 1, p. 6176, 2024.
+
+[18] C. De Souza, R. Newbury, A. Cosgun, P. Castillo, B. Vidolov,      [27] Z. Shao, P. Wang, Q. Zhu, R. Xu, J. Song, X. Bi, et al.,
+      and D. Kuli, "Decentralized multi-agent pursuit using deep             "Deepseekmath: Pushing the limits of mathematical reasoning
+      reinforcement learning," IEEE Robot. Autom. Lett., vol. 6, no.         in open language models," arXiv preprint arXiv:2402.03300,
+      3, pp. 4552­4559, 2021.                                                2024.
+
+[19] K. Wan, D. Wu, Y. Zhai, B. Li, X. Gao, and Z. Hu, "An             [28] D. Guo, D. Yang, H. Zhang, J. Song, R. Zhang, R. Xu, Q.
+      improved approach towards multi-agent pursuit­evasion game             Zhu, S. Ma, P. Wang, X. Bi, et al., "Deepseek-r1: Incentivizing
+      decision-making using deep reinforcement learning," Entropy,           reasoning capability in LLMs via reinforcement learning,"
+      vol. 23, no. 11, p. 1433, 2021.                                        arXiv preprint arXiv:2501.12948, 2025.
+
+[20] H. Yang, P. Ge, J. Cao, Y. Yang, and Y. Liu, "Large scale         [29] Y. Mroueh, "Reinforcement learning with verifiable rewards:
+      pursuit-evasion under collision avoidance using deep reinforce-        GRPO's effective loss, dynamics, and success amplification,"
+      ment learning," in Proc. IEEE/RSJ Int. Conf. Intell. Robots            arXiv preprint arXiv:2503.06639, 2025.
+      Syst. (IROS), 2023, pp. 2232­2239.
+                                                                       [30] S. Yan, Z. Wu, J. Wang, Y. Huang, M. Tan, and J. Yu,
+[21] Y. Lin, H. Gao, and Y. Xia, "Distributed pursuit­evasion                "Real-world learning control for autonomous exploration of a
+      game decision-making based on multi-agent deep reinforce-              biomimetic robotic shark," IEEE Trans. Ind. Electron., vol.
+      ment learning," Electronics, vol. 14, no. 11, p. 2141, 2025.           70, no. 4, pp. 3966­3974, 2022.
+
+[22] S. Xie, Z. Zhang, H. Yu, and X. Luo, "Recurrent prediction        [31] Y. Feng, Z. Wu, J. Wang, J. Gu, F. Yu, J. Yu, and M.
+      model for partially observable MDPs," Inf. Sci., vol. 620, pp.         Tan, "Decentralized multirobotic fish pursuit control with
+      125­141, 2023.                                                         attraction-enhanced reinforcement learning," IEEE Trans.
+                                                                             Ind. Electron., vol. 72, no. 8, pp. 8290­8300, 2025.
+[23] A. Gu and T. Dao, "Mamba: Linear-time sequence modeling
+      with selective state spaces," arXiv preprint arXiv:2312.00752,   [32] Y.-K. Feng, Z.-X. Wu, and M. Tan, "Cooperative pursuit
+      2023.                                                                  policy for bionic underwater robot based on MARL-MHSA
+                                                                             architecture: Data-driven modeling and distributed strategy
+[24] R. Zhang, Y. Sun, Z. Zhang, J. Li, X. Liu, A. H. Fan,                   optimization," Acta Autom. Sin., vol. 51, no. 9, pp. 1001­1014,
+      H. Guo, and P. Yan, "MARL-MambaContour: Unleashing                     2025.
+      multi-agent deep reinforcement learning for active contour
+
