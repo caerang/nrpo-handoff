@@ -29,7 +29,7 @@
 |-------|------|------|
 | Phase 0 | Docker 환경 설정 | ✅ 완료 |
 | Phase 1 | V-formation 환경 구현 | ✅ 완료 |
-| Phase 2 | MAPPO sanity check | 🔄 디버깅 중 (수정 완료, 재실험 필요) |
+| Phase 2 | MAPPO sanity check | 🔄 디버깅 중 (Fix 1~5 수정 완료, 재실험 필요) |
 | Phase 3 | MAGRPO 어드밴티지 + M²GRPO 구현 | 🔲 예정 |
 | Phase 4 | 실험 실행 (3 algorithms × 3 seeds) | 🔲 예정 |
 | Phase 5 | 디버깅 | 🔲 필요 시 |
@@ -59,7 +59,15 @@
   - 마지막 스텝 advantage가 `gamma * next_value`만큼 편향됨.
   - **수정**: `if dones[t]` 블록 제거 → `next_value`로 항상 bootstrap.
 
-### 다음 할 일: **Phase 2 재실험** (Fix 1+2 적용 후)
+**이슈 12 (4차)**: `sample()`에서 clamp 후 log_prob 계산 → importance ratio 편향.
+  - σ=0.61일 때 ~10% action이 ±1 boundary에 걸려 log_prob(clamped) ≠ log_prob(raw).
+  - **수정**: sample()에서 clamp 제거, raw action의 log_prob 반환. env가 clipping 처리.
+
+**이슈 13 (5차)**: 크리틱 학습 부족 → ep50 loss=0.056 → ep100 loss=0.674 발산.
+  - 엑터·크리틱 동일 옵티마이저·epoch → 크리틱이 비정상 타깃(변화하는 정책 + obs_rms) 추적 실패.
+  - **수정**: 크리틱 전용 옵티마이저(lr×3) + n_critic_epochs=10(엑터 4보다 많음).
+
+### 다음 할 일: **Phase 2 재실험** (Fix 1~5 적용 후)
 
 ```bash
 # seed 0 단독 실행 (약 3분, 결과 먼저 확인)
@@ -70,12 +78,13 @@ docker compose run --rm swarm-grpo bash -c \
   "for seed in 0 1 2; do python src/train_mappo.py --seed \$seed --n_episodes 500; done"
 
 # 주요 옵션
-#   --seed           int    random seed (기본 0)
-#   --n_episodes     int    학습 에피소드 수 (기본 500)
-#   --log_interval   int    로그 출력 간격 (기본 50)
-#   --reward_scale   float  보상 스케일링 (기본 0.01)
-#   --lambda_forward float  전진 보상 계수 (기본 0.0, Sanity check용)
-#   --save_dir       str    결과 저장 경로 (기본 results/m2grpo_baseline/mappo)
+#   --seed             int    random seed (기본 0)
+#   --n_episodes       int    학습 에피소드 수 (기본 500)
+#   --log_interval     int    로그 출력 간격 (기본 50)
+#   --reward_scale     float  보상 스케일링 (기본 0.01)
+#   --lambda_forward   float  전진 보상 계수 (기본 0.0, Sanity check용)
+#   --n_critic_epochs  int    크리틱 전용 epoch 수 (기본 10)
+#   --save_dir         str    결과 저장 경로 (기본 results/m2grpo_baseline/mappo)
 ```
 
 통과 기준: **deterministic eval formation error 50% 이상 감소** (init_eval → final_eval).

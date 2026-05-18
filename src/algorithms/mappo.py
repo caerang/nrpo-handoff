@@ -55,8 +55,12 @@ class SharedActor(nn.Module):
         return Normal(mean, std, validate_args=False)
 
     def sample(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        # Fix 4: raw action에 대한 log_prob 계산 후 반환 (clamp 전).
+        # clamp는 env.step()이 처리하므로 여기서는 하지 않는다.
+        # 이전 버그: action = dist.sample().clamp(-1, 1); log_prob = dist.log_prob(clamped)
+        # → boundary action에서 importance ratio 편향 발생 (density at ±1 ≠ tail probability)
         dist = self._dist(obs)
-        action = dist.sample().clamp(-1.0, 1.0)
+        action = dist.sample()
         log_prob = dist.log_prob(action).sum(-1)
         return action, log_prob
 
@@ -103,6 +107,7 @@ class MAPPO:
         clip_eps: float = 0.2,
         lr: float = 1e-3,
         n_epochs: int = 10,
+        n_critic_epochs: int = 10,
         value_coeff: float = 0.5,
         entropy_coeff: float = 0.01,
         max_grad_norm: float = 0.5,
@@ -115,6 +120,9 @@ class MAPPO:
         self.gae_lambda = gae_lambda
         self.clip_eps = clip_eps
         self.n_epochs = n_epochs
+        # Fix 5: 크리틱은 비정상 타깃(변화하는 정책·obs_rms)을 추적해야 하므로
+        # 엑터보다 더 많은 epoch이 필요. 엑터·크리틱을 분리해 각각 최적 lr/epoch 부여.
+        self.n_critic_epochs = n_critic_epochs
         self.value_coeff = value_coeff
         self.entropy_coeff = entropy_coeff
         self.max_grad_norm = max_grad_norm
@@ -122,9 +130,11 @@ class MAPPO:
 
         self.actor = SharedActor(obs_dim, act_dim).to(self.device)
         self.critic = CentralizedCritic(obs_dim * n_agents).to(self.device)
-        self.optimizer = torch.optim.Adam(
-            list(self.actor.parameters()) + list(self.critic.parameters()), lr=lr
-        )
+
+        # Fix 5: 분리된 옵티마이저.
+        # 크리틱 lr = 엑터 lr × 3: 크리틱이 비정상 타깃을 더 빠르게 추적할 수 있도록.
+        self.actor_optimizer = torch.optim.Adam(self.actor.parameters(), lr=lr)
+        self.critic_optimizer = torch.optim.Adam(self.critic.parameters(), lr=lr * 3)
 
     # ──────────────────────────────────────────────────────────────────────────
     # Inference
@@ -153,7 +163,7 @@ class MAPPO:
     def get_deterministic_actions(
         self, obs_dict: Dict[int, np.ndarray]
     ) -> Dict[int, np.ndarray]:
-        """시각화용 결정론적 행동 (mean 사용)."""
+        """시각화용 결정론적 행동 (mean 사용, env 전달 전 clamp)."""
         actions = {}
         for i in range(self.n_agents):
             obs_t = torch.FloatTensor(obs_dict[i]).unsqueeze(0).to(self.device)
@@ -201,8 +211,8 @@ class MAPPO:
         """
         buffer keys:
           obs        [T, N, obs_dim]
-          actions    [T, N, act_dim]
-          log_probs  [T, N]   (old, behavior policy)
+          actions    [T, N, act_dim]   raw (un-clamped) actions from sample()
+          log_probs  [T, N]            (old, behavior policy, also raw)
           advantages [T, N]
           returns    [T, N]
         """
@@ -215,7 +225,7 @@ class MAPPO:
         T, N, D = obs.shape
         global_obs = obs.reshape(T, N * D)      # [T, N*D]  — critic 입력
         obs_flat   = obs.reshape(T * N, D)      # [T*N, D]  — actor 입력
-        acts_flat  = acts.reshape(T * N, -1)    # [T*N, A]
+        acts_flat  = acts.reshape(T * N, -1)    # [T*N, A]  — raw actions
         old_lp_flat = old_lp.reshape(T * N)     # [T*N]
 
         # 입력 NaN 체크 — 관측이 이미 오염된 경우 업데이트 스킵
@@ -231,10 +241,24 @@ class MAPPO:
         # critic 타겟: 에이전트별 return의 평균 [T]
         ret_target = ret.mean(dim=-1)
 
-        actor_losses, critic_losses, entropies = [], [], []
+        # ── Fix 5: 크리틱 전용 업데이트 (n_critic_epochs) ─────────────────────
+        # 크리틱이 비정상 타깃(변화하는 정책)을 따라잡을 수 있도록 더 많은 epoch 부여.
+        critic_losses = []
+        for _ in range(self.n_critic_epochs):
+            self.critic_optimizer.zero_grad()
+            value_pred = self.critic(global_obs)                         # [T]
+            critic_loss = F.mse_loss(value_pred, ret_target)
+            if not torch.isfinite(critic_loss):
+                break
+            critic_loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
+            self.critic_optimizer.step()
+            critic_losses.append(critic_loss.item())
 
+        # ── 엑터 전용 업데이트 (n_epochs) ─────────────────────────────────────
+        actor_losses, entropies = [], []
         for _ in range(self.n_epochs):
-            self.optimizer.zero_grad()
+            self.actor_optimizer.zero_grad()
 
             new_lp, entropy = self.actor.evaluate(obs_flat, acts_flat)   # [T*N]
 
@@ -249,37 +273,29 @@ class MAPPO:
             clip_r     = ratio.clamp(1 - self.clip_eps, 1 + self.clip_eps)
             actor_loss = -torch.min(ratio * adv_flat, clip_r * adv_flat).mean()
 
-            value_pred  = self.critic(global_obs)                        # [T]
-            critic_loss = F.mse_loss(value_pred, ret_target)
+            entropy_loss = -self.entropy_coeff * entropy.mean()
+            loss = actor_loss + entropy_loss
 
-            loss = (actor_loss
-                    + self.value_coeff * critic_loss
-                    - self.entropy_coeff * entropy.mean())
-
-            # NaN loss → NaN gradients → weights 오염: backward 자체를 스킵
             if not torch.isfinite(loss):
                 break
 
             loss.backward()
             grad_norm = torch.nn.utils.clip_grad_norm_(
-                list(self.actor.parameters()) + list(self.critic.parameters()),
-                self.max_grad_norm,
+                self.actor.parameters(), self.max_grad_norm,
             )
-            # NaN gradient면 optimizer.step() 스킵해 weights 보호
             if torch.isfinite(grad_norm):
-                self.optimizer.step()
+                self.actor_optimizer.step()
 
             actor_losses.append(actor_loss.item())
-            critic_losses.append(critic_loss.item())
             entropies.append(entropy.mean().item())
 
-        if not actor_losses:
+        if not actor_losses and not critic_losses:
             return {"actor_loss": 0.0, "critic_loss": 0.0, "entropy": 0.0}
 
         return {
-            "actor_loss":  float(np.mean(actor_losses)),
-            "critic_loss": float(np.mean(critic_losses)),
-            "entropy":     float(np.mean(entropies)),
+            "actor_loss":  float(np.mean(actor_losses))  if actor_losses  else 0.0,
+            "critic_loss": float(np.mean(critic_losses)) if critic_losses else 0.0,
+            "entropy":     float(np.mean(entropies))     if entropies     else 0.0,
         }
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -288,13 +304,17 @@ class MAPPO:
 
     def save(self, path: str):
         torch.save({
-            "actor":     self.actor.state_dict(),
-            "critic":    self.critic.state_dict(),
-            "optimizer": self.optimizer.state_dict(),
+            "actor":            self.actor.state_dict(),
+            "critic":           self.critic.state_dict(),
+            "actor_optimizer":  self.actor_optimizer.state_dict(),
+            "critic_optimizer": self.critic_optimizer.state_dict(),
         }, path)
 
     def load(self, path: str):
         ckpt = torch.load(path, map_location=self.device, weights_only=True)
         self.actor.load_state_dict(ckpt["actor"])
         self.critic.load_state_dict(ckpt["critic"])
-        self.optimizer.load_state_dict(ckpt["optimizer"])
+        self.actor_optimizer.load_state_dict(ckpt["actor_optimizer"])
+        # 구버전 체크포인트 호환성 ("optimizer" 키)
+        if "critic_optimizer" in ckpt:
+            self.critic_optimizer.load_state_dict(ckpt["critic_optimizer"])

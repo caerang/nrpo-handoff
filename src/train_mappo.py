@@ -224,8 +224,9 @@ def train(args) -> dict:
         gamma=0.99,
         gae_lambda=0.95,
         clip_eps=0.2,
-        lr=3e-4,       # 1e-3 → 3e-4: 후반 학습 불안정 방지
-        n_epochs=4,    # 10 → 4: per-batch policy drift 감소
+        lr=3e-4,                         # 1e-3 → 3e-4: 후반 학습 불안정 방지
+        n_epochs=4,                      # 10 → 4: per-batch policy drift 감소
+        n_critic_epochs=args.n_critic_epochs,  # Fix 5: 크리틱 전용 epoch
         value_coeff=0.5,
         entropy_coeff=args.entropy_coeff,
         max_grad_norm=0.5,
@@ -367,8 +368,10 @@ if __name__ == "__main__":
                         help="보상 스케일링 (critic 학습 안정화용). 기본 0.01")
     parser.add_argument("--lambda_forward", type=float, default=0.0,
                         help="전진 보상 계수. Sanity check: 0.0 (경계 퇴화 방지). 기본 0.0")
-    parser.add_argument("--entropy_coeff", type=float, default=0.005,
+    parser.add_argument("--entropy_coeff",  type=float, default=0.005,
                         help="entropy 정규화 계수. 기본 0.005 (0.05에서 변경: 수렴 정체 방지)")
+    parser.add_argument("--n_critic_epochs", type=int, default=10,
+                        help="크리틱 전용 업데이트 epoch 수. 기본 10 (엑터 4보다 많아 비정상 타깃 추적)")
     parser.add_argument("--save_dir",      type=str,   default="results/m2grpo_baseline/mappo")
     args = parser.parse_args()
 
