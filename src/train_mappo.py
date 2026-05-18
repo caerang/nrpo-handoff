@@ -364,14 +364,14 @@ if __name__ == "__main__":
     parser.add_argument("--log_interval",  type=int,   default=50)
     parser.add_argument("--eval_interval", type=int,   default=50,
                         help="결정론적 eval 주기 (episodes). 기본 50")
-    parser.add_argument("--reward_scale",  type=float, default=0.01,
-                        help="보상 스케일링 (critic 학습 안정화용). 기본 0.01")
+    parser.add_argument("--reward_scale",  type=float, default=0.1,
+                        help="보상 스케일링 (critic 학습 안정화용). 기본 0.1 (SNR 개선: 0.01 대비 advantage signal 10x)")
     parser.add_argument("--lambda_forward", type=float, default=0.0,
                         help="전진 보상 계수. Sanity check: 0.0 (경계 퇴화 방지). 기본 0.0")
     parser.add_argument("--entropy_coeff",  type=float, default=0.0,
                         help="entropy 정규화 계수. 기본 0.0 (formation task는 정밀 제어가 필요, entropy 정규화 불필요)")
-    parser.add_argument("--n_critic_epochs", type=int, default=10,
-                        help="크리틱 전용 업데이트 epoch 수. 기본 10 (엑터 4보다 많아 비정상 타깃 추적)")
+    parser.add_argument("--n_critic_epochs", type=int, default=30,
+                        help="크리틱 전용 업데이트 epoch 수. 기본 30 (엑터 4 epochs 대비 높아 비정상 타깃 추적)")
     parser.add_argument("--save_dir",      type=str,   default="results/m2grpo_baseline/mappo")
     args = parser.parse_args()
 

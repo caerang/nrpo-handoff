@@ -29,7 +29,7 @@
 |-------|------|------|
 | Phase 0 | Docker 환경 설정 | ✅ 완료 |
 | Phase 1 | V-formation 환경 구현 | ✅ 완료 |
-| Phase 2 | MAPPO sanity check | 🔄 디버깅 중 (Fix 1~5 수정 완료, 재실험 필요) |
+| Phase 2 | MAPPO sanity check | ✅ 완료 (3 seeds PASS) |
 | Phase 3 | MAGRPO 어드밴티지 + M²GRPO 구현 | 🔲 예정 |
 | Phase 4 | 실험 실행 (3 algorithms × 3 seeds) | 🔲 예정 |
 | Phase 5 | 디버깅 | 🔲 필요 시 |
@@ -44,46 +44,41 @@
 ### 완료
 - **Docker 환경**: `pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel` 기반 이미지 빌드 완료.
 - **Phase 1 완료 및 검증**: `scripts/verify_env.py` 통과.
-- **Phase 2 T2.1**: ✅ MAPPO 구현 완료 (`src/algorithms/mappo.py`, `src/train_mappo.py`).
-- **Phase 2 T2.2 실험 완료 (3 seeds) → ❌ FAIL — 원인 분석 및 수정 완료**.
+- **Phase 2 완료**: MAPPO 3 seeds PASS (50%+ formation error 감소).
 
-### Phase 2 실패 원인 및 수정 (2026-05-18)
+### Phase 2 결과 (2026-05-18 확정)
 
-`docs/devlog-phase2-mappo.md` 이슈 9, 10 참조.
+최종 하이퍼파라미터: `--reward_scale 0.1 --n_critic_epochs 30 --entropy_coeff 0.0`
 
-**이슈 9 (주원인)**: `λ_forward=0.1`이 모든 에이전트를 +x 경계로 달리게 함.
-  - 15~35 스텝 내 x=5 경계 충돌 → 팔로워 목표(x=4) 도달 불가 → error 단조 증가.
-  - **수정**: `--lambda_forward` 인수 추가, **Sanity check 기본값 0.0**.
+| Seed | Init Error | Final Error | 감소율 |
+|------|-----------|-------------|--------|
+| 0    | 0.607m    | 0.099m      | 83.6% ✅ |
+| 1    | 0.620m    | 0.230m      | 62.9% ✅ |
+| 2    | 0.594m    | 0.133m      | 77.7% ✅ |
 
-**이슈 10 (2차)**: GAE에서 max_steps 도달(truncation)을 terminal로 처리해 `next_v=0` 사용.
-  - 마지막 스텝 advantage가 `gamma * next_value`만큼 편향됨.
-  - **수정**: `if dones[t]` 블록 제거 → `next_value`로 항상 bootstrap.
+**수정 이력 (이슈 9–14):**
+- 이슈 9: `λ_forward=0.1` 경계 충돌 → `lambda_forward=0.0` (Sanity check 기본값)
+- 이슈 10: GAE truncation 처리 → always bootstrap with `next_value`
+- 이슈 12: `sample()` clamp 후 log_prob → raw action log_prob 반환
+- 이슈 13: 크리틱 발산 → 분리된 옵티마이저(critic lr×3) + n_critic_epochs
+- 이슈 14: reward_scale=0.01 SNR 8% → 0.1로 올려 SNR ~42%
+  - advantage signal ≈ 0.063/step, critic RMSE scale에 비례하지 않아 SNR 개선
 
-**이슈 12 (4차)**: `sample()`에서 clamp 후 log_prob 계산 → importance ratio 편향.
-  - σ=0.61일 때 ~10% action이 ±1 boundary에 걸려 log_prob(clamped) ≠ log_prob(raw).
-  - **수정**: sample()에서 clamp 제거, raw action의 log_prob 반환. env가 clipping 처리.
-
-**이슈 13 (5차)**: 크리틱 학습 부족 → ep50 loss=0.056 → ep100 loss=0.674 발산.
-  - 엑터·크리틱 동일 옵티마이저·epoch → 크리틱이 비정상 타깃(변화하는 정책 + obs_rms) 추적 실패.
-  - **수정**: 크리틱 전용 옵티마이저(lr×3) + n_critic_epochs=10(엑터 4보다 많음).
-
-### 다음 할 일: **Phase 2 재실험** (Fix 1~5 적용 후)
+### 다음 할 일: **Phase 3** — MAGRPO 어드밴티지 + M²GRPO 구현
 
 ```bash
-# seed 0 단독 실행 (약 3분, 결과 먼저 확인)
-docker compose run --rm swarm-grpo python src/train_mappo.py --seed 0 --n_episodes 500
-
-# 3 seeds 순차 실행 (약 9분)
+# Phase 2 재실행 (확인용)
 docker compose run --rm swarm-grpo bash -c \
   "for seed in 0 1 2; do python src/train_mappo.py --seed \$seed --n_episodes 500; done"
 
-# 주요 옵션
+# 주요 옵션 (현재 기본값)
 #   --seed             int    random seed (기본 0)
 #   --n_episodes       int    학습 에피소드 수 (기본 500)
 #   --log_interval     int    로그 출력 간격 (기본 50)
-#   --reward_scale     float  보상 스케일링 (기본 0.01)
+#   --reward_scale     float  보상 스케일링 (기본 0.1)
+#   --entropy_coeff    float  엔트로피 계수 (기본 0.0)
 #   --lambda_forward   float  전진 보상 계수 (기본 0.0, Sanity check용)
-#   --n_critic_epochs  int    크리틱 전용 epoch 수 (기본 10)
+#   --n_critic_epochs  int    크리틱 전용 epoch 수 (기본 30)
 #   --save_dir         str    결과 저장 경로 (기본 results/m2grpo_baseline/mappo)
 ```
 
@@ -202,27 +197,30 @@ docker compose run --rm swarm-grpo python src/train_mappo.py --seed 0
 
 ---
 
-## 9. Phase 2 구현 가이드 (다음 세션 시작점)
+## 9. Phase 2 완료 요약 (참고용)
 
-`docs/m2grpo-formation-baseline-tasks.md` Phase 2 기준 구현 목표:
+`docs/m2grpo-formation-baseline-tasks.md` Phase 2 기준 구현 완료.
 
 ```
 src/
 ├── algorithms/
 │   ├── __init__.py
-│   └── mappo.py          ← 구현 필요
+│   └── mappo.py          ← ✅ 완료 (Fix 4, 5 포함)
 ├── utils/
 │   ├── __init__.py
-│   └── rollout.py        ← 롤아웃 수집 유틸 (구현 필요)
-└── train_mappo.py        ← 학습 루프 (구현 필요)
+│   ├── rollout.py        ← ✅ 완료
+│   └── running_stats.py  ← ✅ 완료 (RunningMeanStd)
+└── train_mappo.py        ← ✅ 완료
 ```
 
-**MAPPO 핵심 하이퍼파라미터** (docs 기준):
-- Shared policy: MLP hidden=64, 2-layer
-- Centralized value: 전체 에이전트 관측 concat → MLP
-- GAE λ=0.95, γ=0.99, clip ε=0.2, lr=1e-3, K=10
+**확정 하이퍼파라미터**:
+- Shared policy: MLP hidden=64, 2-layer, 직교 초기화
+- Centralized value: 전체 에이전트 관측 concat → MLP, 직교 초기화
+- GAE λ=0.95, γ=0.99, clip ε=0.2, actor lr=1e-3, critic lr=3e-3
+- n_epochs=4 (actor), n_critic_epochs=30 (critic)
+- reward_scale=0.1, entropy_coeff=0.0, log_std 초기값=-0.5
 
-**통과 기준**: 500 episodes 내 formation error 50% 이상 감소.
+**통과 기준**: 500 episodes 내 formation error 50% 이상 감소. → ✅ 3/3 seeds PASS
 
 ---
 
