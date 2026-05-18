@@ -14,6 +14,10 @@ Fix 4 (이슈 12): sample() clamp 후 log_prob 계산 → importance ratio 편�
 Fix 5 (이슈 13): 크리틱 학습 부족 → ep50 loss=0.056 → ep100 loss=0.674 발산.
   - 이전 버그: 엑터·크리틱 동일 옵티마이저·동일 epochs → 크리틱이 비정상 타깃 추적 실패
   - 수정: 크리틱 전용 옵티마이저(lr×3) + n_critic_epochs(default 10) 분리
+Fix 6 (이슈 14): entropy_coeff=0.005 → log_std 단조 증가 → σ: 0.61→0.67 → formation 파괴.
+  - 이전 버그: d(log_std)/d(epoch) = lr × entropy_coeff > 0 (항상 양수)
+    → PPO 신호보다 entropy 항이 지배 → 정책이 더 random해짐 → formation error 증가
+  - 수정: entropy_coeff=0.0 → PPO gradient만으로 log_std 조절 (formation task는 정밀 제어 필요)
 """
 
 import numpy as np
@@ -276,4 +280,79 @@ class TestCriticSeparateOptimizerFix:
             f"n_critic_epochs=20 critic_loss={losses_more['critic_loss']:.4f}이 "
             f"n_critic_epochs=2 critic_loss={losses_std['critic_loss']:.4f}보다 "
             f"낮지 않음 — 크리틱 epoch 분리 미적용"
+        )
+
+
+class TestEntropyCoeffZeroFix:
+    """Fix 6 — entropy_coeff>0으로 log_std 단조 증가 → formation 학습 방해 회귀 테스트."""
+
+    def test_default_entropy_coeff_is_zero(self):
+        """MAPPO 기본 entropy_coeff는 0.0이어야 한다.
+
+        entropy_coeff=0.005이면 d(log_std)/d(epoch) = lr × entropy_coeff > 0 (항상 양수):
+          → 500 ep 학습 시 σ: 0.61 → 0.67 (단조 증가)
+          → 정책이 더 random해져 formation error 증가 (ep50: 0.9m → ep250: 3.0m)
+        """
+        mappo = MAPPO(obs_dim=14, act_dim=2, n_agents=3, device="cpu")
+        assert mappo.entropy_coeff == 0.0, (
+            f"entropy_coeff={mappo.entropy_coeff}, expected 0.0 "
+            f"(이전 버그: 0.005 → log_std 단조 증가로 formation 파괴)"
+        )
+
+    def test_positive_entropy_coeff_increases_log_std(self):
+        """entropy_coeff>0이면 advantage=0인 환경에서도 log_std가 증가한다 (버그 재현).
+
+        advantage=0 → PPO gradient=0 → entropy 항만 남아 log_std를 올림.
+        이것이 이전 버그가 formation error를 증가시킨 원인.
+        """
+        T, N, D = 20, 2, 1
+        np.random.seed(0)
+        buffer = {
+            "obs":        np.random.randn(T, N, D).astype(np.float32),
+            "actions":    np.zeros((T, N, 1), dtype=np.float32),
+            "log_probs":  np.full((T, N), -1.41, dtype=np.float32),
+            "advantages": np.zeros((T, N), dtype=np.float32),  # PPO gradient = 0
+            "returns":    np.zeros((T, N), dtype=np.float32),
+        }
+
+        # entropy_coeff=0.005, lr=0.1, n_epochs=100으로 증가를 관측 가능하게
+        torch.manual_seed(0)
+        mappo = MAPPO(obs_dim=D, act_dim=1, n_agents=N, n_epochs=100, n_critic_epochs=0,
+                      entropy_coeff=0.005, lr=0.1, device="cpu")
+        log_std_before = mappo.actor.log_std.detach().clone()
+
+        mappo.update(buffer)
+
+        log_std_after = mappo.actor.log_std.detach()
+        assert (log_std_after > log_std_before + 0.01).all(), (
+            f"entropy_coeff=0.005인데 log_std 증가 없음: "
+            f"{log_std_before.item():.4f} → {log_std_after.item():.4f} — 이전 버그 재현 실패"
+        )
+
+    def test_zero_entropy_coeff_does_not_increase_log_std(self):
+        """entropy_coeff=0.0이면 advantage=0인 환경에서 log_std가 증가하지 않는다.
+
+        entropy 항이 없으면 PPO gradient(≈0)만 남아 log_std가 변하지 않아야 한다.
+        """
+        T, N, D = 20, 2, 1
+        np.random.seed(0)
+        buffer = {
+            "obs":        np.random.randn(T, N, D).astype(np.float32),
+            "actions":    np.zeros((T, N, 1), dtype=np.float32),
+            "log_probs":  np.full((T, N), -1.41, dtype=np.float32),
+            "advantages": np.zeros((T, N), dtype=np.float32),
+            "returns":    np.zeros((T, N), dtype=np.float32),
+        }
+
+        torch.manual_seed(0)
+        mappo = MAPPO(obs_dim=D, act_dim=1, n_agents=N, n_epochs=100, n_critic_epochs=0,
+                      entropy_coeff=0.0, lr=0.1, device="cpu")
+        log_std_before = mappo.actor.log_std.detach().clone()
+
+        mappo.update(buffer)
+
+        log_std_after = mappo.actor.log_std.detach()
+        assert (log_std_after <= log_std_before + 0.01).all(), (
+            f"entropy_coeff=0인데 log_std 증가: "
+            f"{log_std_before.item():.4f} → {log_std_after.item():.4f}"
         )

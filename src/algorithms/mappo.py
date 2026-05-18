@@ -109,7 +109,7 @@ class MAPPO:
         n_epochs: int = 10,
         n_critic_epochs: int = 10,
         value_coeff: float = 0.5,
-        entropy_coeff: float = 0.01,
+        entropy_coeff: float = 0.0,
         max_grad_norm: float = 0.5,
         device: str = "cpu",
     ):

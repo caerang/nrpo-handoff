@@ -368,8 +368,8 @@ if __name__ == "__main__":
                         help="보상 스케일링 (critic 학습 안정화용). 기본 0.01")
     parser.add_argument("--lambda_forward", type=float, default=0.0,
                         help="전진 보상 계수. Sanity check: 0.0 (경계 퇴화 방지). 기본 0.0")
-    parser.add_argument("--entropy_coeff",  type=float, default=0.005,
-                        help="entropy 정규화 계수. 기본 0.005 (0.05에서 변경: 수렴 정체 방지)")
+    parser.add_argument("--entropy_coeff",  type=float, default=0.0,
+                        help="entropy 정규화 계수. 기본 0.0 (formation task는 정밀 제어가 필요, entropy 정규화 불필요)")
     parser.add_argument("--n_critic_epochs", type=int, default=10,
                         help="크리틱 전용 업데이트 epoch 수. 기본 10 (엑터 4보다 많아 비정상 타깃 추적)")
     parser.add_argument("--save_dir",      type=str,   default="results/m2grpo_baseline/mappo")
