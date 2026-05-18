@@ -227,7 +227,7 @@ def train(args) -> dict:
         lr=3e-4,       # 1e-3 → 3e-4: 후반 학습 불안정 방지
         n_epochs=4,    # 10 → 4: per-batch policy drift 감소
         value_coeff=0.5,
-        entropy_coeff=0.05,  # 0.01 → 0.05: entropy 붕괴 방지
+        entropy_coeff=args.entropy_coeff,
         max_grad_norm=0.5,
         device=device,
     )
@@ -367,6 +367,8 @@ if __name__ == "__main__":
                         help="보상 스케일링 (critic 학습 안정화용). 기본 0.01")
     parser.add_argument("--lambda_forward", type=float, default=0.0,
                         help="전진 보상 계수. Sanity check: 0.0 (경계 퇴화 방지). 기본 0.0")
+    parser.add_argument("--entropy_coeff", type=float, default=0.005,
+                        help="entropy 정규화 계수. 기본 0.005 (0.05에서 변경: 수렴 정체 방지)")
     parser.add_argument("--save_dir",      type=str,   default="results/m2grpo_baseline/mappo")
     args = parser.parse_args()
 

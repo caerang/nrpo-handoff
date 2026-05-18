@@ -33,7 +33,9 @@ class SharedActor(nn.Module):
         )
         self.mean_head = nn.Linear(hidden, act_dim)
         # 상태 독립적 log_std (학습 가능)
-        self.log_std = nn.Parameter(torch.zeros(act_dim))
+        # -0.5로 초기화(σ≈0.61): 0.0(σ=1.0) 대비 탐색 노이즈를 줄여
+        # goal 방향 신호(obs[4:6])와 advantage 간 상관관계를 더 명확하게 학습
+        self.log_std = nn.Parameter(torch.full((act_dim,), -0.5))
 
         # 직교 초기화 (표준 PPO best practice)
         # 은닉층: sqrt(2) gain (Tanh 활성화에 최적)

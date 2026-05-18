@@ -1,11 +1,12 @@
 """
 MAPPO 알고리즘 테스트
 
-Fix 2 (이슈 10): GAE에서 max_steps truncation을 terminal로 잘못 처리하던 버그 검증.
-  - 이전 버그: done=True일 때 next_v=0, gae=0으로 초기화 → bootstrap value 무시
-    → 마지막 step advantage = r - V (예: -0.5 - (-3.0) = +2.5, 잘못된 값)
-  - 수정: if dones[t] 블록 제거 → next_value로 항상 bootstrap
-    → 마지막 step advantage = r + gamma*next_value - V (예: ≈ -0.47, 올바른 값)
+Fix 2 (이슈 10): GAE truncation bootstrap 버그 검증.
+Fix 3 (이슈 11): entropy_coeff 과다 + log_std 초기값 과대로 인한 수렴 정체 검증.
+  - 이전 버그: entropy_coeff=0.05, initial log_std=0.0(σ=1.0)
+    → 500 ep 후 σ: 1.00 → 0.91 (거의 불변) → 방향 학습 신호 약화 → plateau
+  - 수정: entropy_coeff=0.005, initial log_std=-0.5(σ≈0.61)
+    → 정책이 더 빠르게 결정론적으로 수렴
 """
 
 import numpy as np
@@ -89,3 +90,50 @@ class TestGAETruncationFix:
 
         expected_ret = adv + values[:, None]
         np.testing.assert_allclose(ret, expected_ret, atol=1e-6)
+
+
+class TestEntropyConvergenceFix:
+    """Fix 3 — entropy_coeff 과다 + log_std 초기값 과대로 인한 수렴 정체 회귀 테스트."""
+
+    def test_initial_actor_std_is_reduced(self):
+        """SharedActor 초기 std ≈ exp(-0.5) ≈ 0.607 (이전: exp(0.0) = 1.0).
+
+        log_std=-0.5에서 시작해야 탐색 노이즈가 줄어 goal 방향 신호를 더 잘 학습할 수 있다.
+        """
+        from src.algorithms.mappo import SharedActor
+        actor = SharedActor(obs_dim=14, act_dim=2)
+        actual_std = actor.log_std.exp().mean().item()
+        expected_std = np.exp(-0.5)  # ≈ 0.6065
+        assert abs(actual_std - expected_std) < 1e-4, (
+            f"initial std={actual_std:.4f}, expected≈{expected_std:.4f} "
+            f"(이전 버그: std=1.0 — log_std 초기값 수정 필요)"
+        )
+
+    def test_entropy_coeff_is_reduced(self):
+        """MAPPO 기본 entropy_coeff ≤ 0.01 (이전: 0.05).
+
+        entropy_coeff=0.05는 정책이 결정론적으로 수렴하는 것을 억제해
+        500 ep 후에도 σ: 1.0 → 0.91로 거의 변하지 않는 plateau를 유발했다.
+        """
+        mappo = MAPPO(obs_dim=14, act_dim=2, n_agents=3, device="cpu")
+        assert mappo.entropy_coeff <= 0.01, (
+            f"entropy_coeff={mappo.entropy_coeff}, expected ≤ 0.01 "
+            f"(이전 버그: 0.05 — 수렴 억제)"
+        )
+
+    def test_initial_entropy_is_below_threshold(self):
+        """초기 entropy가 log_std=-0.5 기준값(≈1.84)에 해당해야 한다.
+
+        log_std=0.0(이전): H = 2*(0.5 + 0.5*ln(2πe) + 0.0) ≈ 2.84  ← 탐색 과다
+        log_std=-0.5(수정): H = 2*(0.5 + 0.5*ln(2πe) - 0.5) ≈ 1.84  ← 방향 학습 용이
+        """
+        import torch
+        from src.algorithms.mappo import SharedActor
+
+        actor = SharedActor(obs_dim=14, act_dim=2)
+        obs = torch.zeros(1, 14)
+        entropy = actor._dist(obs).entropy().sum(-1).item()
+        assert entropy < 2.0, (
+            f"초기 entropy={entropy:.4f}, expected < 2.0 "
+            f"(이전 버그: log_std=0.0 → entropy≈2.84)"
+        )
