@@ -30,7 +30,7 @@
 | Phase 0 | Docker 환경 설정 | ✅ 완료 |
 | Phase 1 | V-formation 환경 구현 | ✅ 완료 |
 | Phase 2 | MAPPO sanity check | ✅ 완료 (3 seeds PASS) |
-| Phase 3 | MAGRPO 어드밴티지 + M²GRPO 구현 | 🔲 예정 |
+| Phase 3 | MAGRPO 어드밴티지 + M²GRPO 구현 | ✅ 완료 (3 seeds PASS) |
 | Phase 4 | 실험 실행 (3 algorithms × 3 seeds) | 🔲 예정 |
 | Phase 5 | 디버깅 | 🔲 필요 시 |
 | Phase 6 | 결과 정리 + NRPO 구현 진입 | 🔲 예정 |
@@ -39,14 +39,15 @@
 
 ---
 
-## 4. 현재 상태 (2026-05-18 기준)
+## 4. 현재 상태 (2026-05-19 기준)
 
 ### 완료
 - **Docker 환경**: `pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel` 기반 이미지 빌드 완료.
 - **Phase 1 완료 및 검증**: `scripts/verify_env.py` 통과.
 - **Phase 2 완료**: MAPPO 3 seeds PASS (50%+ formation error 감소).
+- **Phase 3 완료**: M²GRPO 3 seeds PASS (50%+ formation error 감소).
 
-### Phase 2 결과 (2026-05-18 확정)
+### Phase 2 결과 — MAPPO (500 episodes, 50k env steps)
 
 최종 하이퍼파라미터: `--reward_scale 0.1 --n_critic_epochs 30 --entropy_coeff 0.0`
 
@@ -56,39 +57,60 @@
 | 1    | 0.620m    | 0.230m      | 62.9% ✅ |
 | 2    | 0.594m    | 0.133m      | 77.7% ✅ |
 
-**수정 이력 (이슈 9–14):**
-- 이슈 9: `λ_forward=0.1` 경계 충돌 → `lambda_forward=0.0` (Sanity check 기본값)
-- 이슈 10: GAE truncation 처리 → always bootstrap with `next_value`
-- 이슈 12: `sample()` clamp 후 log_prob → raw action log_prob 반환
-- 이슈 13: 크리틱 발산 → 분리된 옵티마이저(critic lr×3) + n_critic_epochs
-- 이슈 14: reward_scale=0.01 SNR 8% → 0.1로 올려 SNR ~42%
-  - advantage signal ≈ 0.063/step, critic RMSE scale에 비례하지 않아 SNR 개선
+### Phase 3 결과 — M²GRPO (1000 episodes, G=10, 1000k env steps)
 
-### 다음 할 일: **Phase 3** — MAGRPO 어드밴티지 + M²GRPO 구현
+최종 하이퍼파라미터: `--n_episodes 1000 --G 10 --reward_scale 0.1 --entropy_coeff 0.0`
+
+| Seed | Init Error | Final Error | 감소율 |
+|------|-----------|-------------|--------|
+| 0    | 0.607m    | 0.141m      | 76.7% ✅ |
+| 1    | 0.620m    | 0.172m      | 72.2% ✅ |
+| 2    | 0.594m    | 0.238m      | 60.0% ✅ |
+
+### MAPPO vs M²GRPO 비교 분석 (2026-05-19 확정)
+
+**동일 env_steps(50k) 기준 비교** — M²GRPO ep50 eval vs MAPPO 500ep final:
+
+| Seed | MAPPO (500ep, 50k steps) | M²GRPO (50ep, 50k steps) |
+|------|--------------------------|--------------------------|
+| 0    | 83.6% 감소               | ~57% 감소 (0.259m)       |
+| 1    | 62.9% 감소               | ~40% 감소 (0.374m)       |
+| 2    | 77.7% 감소               | ~33% 감소 (0.400m)       |
+
+**결론**: 동일 샘플 예산에서 MAPPO가 M²GRPO보다 유의미하게 빠르게 수렴.
+- M²GRPO는 최종 성능은 비슷하지만 **20배 더 많은 env steps 필요**.
+- 원인: episode-level advantage의 sparse credit 문제
+  → step별 "어느 행동이 기여했는가" 구분 불가 → gradient signal 약함.
+- **NRPO 동기 실험적 확인**: step-level advantage가 sample efficiency를 개선할 여지가 있음.
+
+### 다음 할 일: **NRPO 구현 진입** (Week 3)
+
+`compute_magrpo_advantages()` → `compute_nrpo_advantages()`로 교체:
+
+```python
+# MAGRPO (현재): axis=0 (환경 축) 정규화
+A^i_j = (R^i_j - mean_env) / (std_env + ε)   # episode-level, 자기 자신의 G env와 비교
+
+# NRPO (다음): axis=1 (에이전트 축) 정규화
+A^i_{j,t} = (r^i_{j,t} - μ^N(i)_{j,t}) / (σ^N(i)_{j,t} + ε)   # step-level, 이웃 에이전트와 비교
+```
 
 ```bash
-# Phase 2 재실행 (확인용)
+# M²GRPO 재실행 (확인용)
 docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_mappo.py --seed \$seed --n_episodes 500; done"
+  "for seed in 0 1 2; do python src/train_m2grpo.py --seed \$seed --n_episodes 1000; done"
 
 # 주요 옵션 (현재 기본값)
 #   --seed             int    random seed (기본 0)
-#   --n_episodes       int    학습 에피소드 수 (기본 500)
-#   --log_interval     int    로그 출력 간격 (기본 50)
+#   --n_episodes       int    학습 에피소드 수 (기본 1000)
+#   --G                int    병렬 환경 수 (기본 10)
+#   --n_epochs         int    PPO inner epoch 수 (기본 4)
 #   --reward_scale     float  보상 스케일링 (기본 0.1)
 #   --entropy_coeff    float  엔트로피 계수 (기본 0.0)
-#   --lambda_forward   float  전진 보상 계수 (기본 0.0, Sanity check용)
-#   --n_critic_epochs  int    크리틱 전용 epoch 수 (기본 30)
-#   --save_dir         str    결과 저장 경로 (기본 results/m2grpo_baseline/mappo)
+#   --save_dir         str    결과 저장 경로 (기본 results/m2grpo_baseline/m2grpo)
 ```
 
-통과 기준: **deterministic eval formation error 50% 이상 감소** (init_eval → final_eval).
-
-결과는 `results/m2grpo_baseline/mappo/seed_{N}/` 아래에 저장된다:
-- `learning_curve.png` — episode return + formation error 학습 곡선
-- `trajectory.png`    — 학습된 policy의 V-formation trajectory
-- `checkpoints/final.pt` — 최종 모델 체크포인트
-- `logs/`            — TensorBoard 로그
+결과는 `results/m2grpo_baseline/m2grpo/seed_{N}/` 아래에 저장된다.
 
 ---
 
@@ -197,7 +219,7 @@ docker compose run --rm swarm-grpo python src/train_mappo.py --seed 0
 
 ---
 
-## 9. Phase 2 완료 요약 (참고용)
+## 9. Phase 2, 3 완료 요약 (참고용)
 
 `docs/m2grpo-formation-baseline-tasks.md` Phase 2 기준 구현 완료.
 
@@ -221,6 +243,29 @@ src/
 - reward_scale=0.1, entropy_coeff=0.0, log_std 초기값=-0.5
 
 **통과 기준**: 500 episodes 내 formation error 50% 이상 감소. → ✅ 3/3 seeds PASS
+
+**Phase 3 완료 (M²GRPO)**:
+
+```
+src/
+├── algorithms/
+│   └── m2grpo.py         ← ✅ 완료 (compute_episode_returns, compute_magrpo_advantages, M2GRPO)
+├── utils/
+│   └── parallel_envs.py  ← ✅ 완료 (collect_parallel_rollouts)
+└── train_m2grpo.py       ← ✅ 완료
+tests/
+└── test_m2grpo.py        ← ✅ 완료 (16/16 PASS)
+```
+
+**확정 하이퍼파라미터**:
+- G=10 병렬 환경, T=100, γ=0.99, clip ε=0.2, lr=1e-3, K=4 inner epochs
+- SharedActor 재사용 (MAPPO와 동일, critic 없음)
+- episode-level advantage: axis=0 열 방향 z-score 정규화
+
+**통과 기준**: 1000 episodes 내 formation error 50% 이상 감소. → ✅ 3/3 seeds PASS
+
+**핵심 발견**: 동일 env_steps 예산에서 M²GRPO가 MAPPO보다 sample-inefficient.
+→ episode-level sparse credit이 원인. NRPO step-level advantage의 동기 실험 확인.
 
 ---
 
