@@ -1,0 +1,297 @@
+"""
+NRPO 학습 스크립트 — Phase 4.
+
+실행 (단일 seed):
+    docker compose run --rm swarm-grpo python src/train_nrpo.py --seed 0
+
+실행 (3 seeds 순차):
+    docker compose run --rm swarm-grpo bash -c \\
+      "for seed in 0 1 2; do python src/train_nrpo.py --seed \\$seed; done"
+
+통과 기준: 1000 episodes 내 formation error 50% 이상 감소 (deterministic eval 기준).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+
+import numpy as np
+import torch
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from torch.utils.tensorboard import SummaryWriter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
+
+from src.envs import VFormationEnv
+from src.algorithms.nrpo import NRPO, make_neighbor_graph, compute_nrpo_advantages
+from src.utils.parallel_envs import collect_parallel_rollouts
+from src.utils.running_stats import RunningMeanStd
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 평가 / 시각화 헬퍼  (train_m2grpo.py와 동일 구조)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def run_eval(
+    env: VFormationEnv,
+    agent: NRPO,
+    n_eps: int = 5,
+    obs_rms: RunningMeanStd | None = None,
+) -> float:
+    saved_rng = env.rng
+    errors = []
+    for i in range(n_eps):
+        obs = env.reset(seed=9000 + i)
+        fe_steps = []
+        for _ in range(env.max_steps):
+            obs_in = {j: obs_rms.normalize(obs[j]) for j in obs} if obs_rms else obs
+            actions = agent.get_deterministic_actions(obs_in)
+            obs, _, dones, infos = env.step(actions)
+            fe_steps.append(
+                np.mean([infos[j]["formation_error"] for j in range(env.n_agents)])
+            )
+            if all(dones.values()):
+                break
+        errors.append(float(np.mean(fe_steps)))
+    env.rng = saved_rng
+    return float(np.mean(errors))
+
+
+def visualize_trajectory(
+    env: VFormationEnv,
+    agent: NRPO,
+    save_path: str,
+    obs_rms: RunningMeanStd | None = None,
+):
+    saved_rng = env.rng
+    obs = env.reset(seed=999)
+    trajectory = [env.positions.copy()]
+    fe_list = []
+
+    for _ in range(env.max_steps):
+        obs_in = {i: obs_rms.normalize(obs[i]) for i in obs} if obs_rms else obs
+        actions = agent.get_deterministic_actions(obs_in)
+        obs, _, dones, infos = env.step(actions)
+        trajectory.append(env.positions.copy())
+        fe_list.append(
+            np.mean([infos[i]["formation_error"] for i in range(env.n_agents)])
+        )
+        if all(dones.values()):
+            break
+
+    env.render(show=False, save_path=save_path, trajectory=trajectory)
+    env.rng = saved_rng
+    return float(np.mean(fe_list))
+
+
+def plot_learning_curves(
+    ep_returns: list,
+    ep_errors: list,
+    seed: int,
+    save_path: str,
+    window: int = 25,
+):
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+    fig.suptitle(f"NRPO — seed={seed}", fontsize=12)
+
+    def smooth(x, w):
+        return np.convolve(x, np.ones(w) / w, mode="valid") if len(x) >= w else np.array(x)
+
+    for ax, (data, title, ylabel, color) in zip(axes, [
+        (ep_returns, "Episode Return",           "Return",    "steelblue"),
+        (ep_errors,  "Mean Formation Error (m)", "Error (m)", "coral"),
+    ]):
+        ax.plot(data, alpha=0.3, color=color, linewidth=0.7)
+        s = smooth(data, window)
+        ax.plot(range(window - 1, len(data)), s, color=color, linewidth=2, label="smoothed")
+        ax.set_title(title)
+        ax.set_xlabel("Episode")
+        ax.set_ylabel(ylabel)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=8)
+
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=120, bbox_inches="tight")
+    plt.close()
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 학습 루프
+# ──────────────────────────────────────────────────────────────────────────────
+
+def train(args) -> dict:
+    torch.manual_seed(args.seed)
+    np.random.seed(args.seed)
+
+    save_dir = os.path.join(args.save_dir, f"seed_{args.seed}")
+    ckpt_dir = os.path.join(save_dir, "checkpoints")
+    os.makedirs(ckpt_dir, exist_ok=True)
+
+    writer = SummaryWriter(os.path.join(save_dir, "logs"))
+
+    device_str = "cuda" if torch.cuda.is_available() else "cpu"
+    device = torch.device(device_str)
+    print(f"\n{'='*60}")
+    print(f"NRPO Training | seed={args.seed} | device={device_str}")
+    print(f"episodes={args.n_episodes} | G={args.G} | graph={args.graph_type}")
+    print(f"save → {save_dir}")
+    print(f"{'='*60}")
+
+    envs = [
+        VFormationEnv(n_agents=3, max_steps=100, seed=args.seed * 100 + j,
+                      lambda_forward=args.lambda_forward)
+        for j in range(args.G)
+    ]
+    eval_env = VFormationEnv(n_agents=3, max_steps=100, seed=args.seed)
+
+    neighbor_graph = make_neighbor_graph(envs[0].n_agents, args.graph_type)
+
+    agent = NRPO(
+        obs_dim=envs[0].obs_dim,
+        act_dim=envs[0].act_dim,
+        n_agents=envs[0].n_agents,
+        neighbor_graph=neighbor_graph,
+        G=args.G,
+        clip_eps=0.2,
+        lr=1e-3,
+        n_epochs=args.n_epochs,
+        max_grad_norm=0.5,
+        entropy_coeff=args.entropy_coeff,
+        device=device_str,
+    )
+
+    obs_rms = RunningMeanStd(shape=(envs[0].obs_dim,))
+
+    ep_returns: list[float] = []
+    ep_errors:  list[float] = []
+    eval_log:   list[tuple[int, float]] = []
+    start_time = time.time()
+
+    init_eval_fe = run_eval(eval_env, agent, n_eps=5, obs_rms=obs_rms)
+    eval_log.append((0, init_eval_fe))
+    writer.add_scalar("eval/formation_error", init_eval_fe, 0)
+    print(f"[초기 eval] deterministic policy formation error: {init_eval_fe:.3f} m")
+
+    header = (
+        f"{'Episode':>8} {'Return':>10} {'FormErr':>10} "
+        f"{'EvalErr':>9} {'ActorL':>9} {'Entropy':>9}"
+    )
+    print(header)
+    print("-" * 60)
+
+    for ep in range(1, args.n_episodes + 1):
+        # 1. G개 환경 병렬 rollout → rewards [G, T, N] (step-level)
+        buf = collect_parallel_rollouts(
+            actor=agent.actor,
+            envs=envs,
+            obs_rms=obs_rms,
+            device=device,
+            reward_scale=args.reward_scale,
+            gamma=0.99,  # returns 계산용 (로깅만), NRPO advantage는 즉시 보상 사용
+        )
+
+        # obs_rms 업데이트
+        obs_rms.update(buf["raw_obs"].reshape(-1, envs[0].obs_dim))
+
+        # 2. NRPO advantage: step-level, 이웃 z-score [G, T, N]
+        advantages = compute_nrpo_advantages(
+            buf["rewards"], neighbor_graph, eps=1e-8
+        )
+
+        # 3. PPO-clip update
+        losses = agent.update({
+            "obs":        buf["obs"],
+            "actions":    buf["actions"],
+            "log_probs":  buf["log_probs"],
+            "advantages": advantages,
+        })
+
+        mean_ret = float(buf["returns"].mean())  # 로깅용 (discounted return)
+        mean_fe  = float(np.mean(buf["formation_errors"]))
+        ep_returns.append(mean_ret)
+        ep_errors.append(mean_fe)
+
+        writer.add_scalar("train/episode_return", mean_ret, ep)
+        writer.add_scalar("train/formation_error", mean_fe, ep)
+        writer.add_scalar("train/actor_loss",  losses["actor_loss"], ep)
+        writer.add_scalar("train/entropy",     losses["entropy"],    ep)
+
+        eval_fe_str = "     -"
+        if ep % args.eval_interval == 0:
+            eval_fe = run_eval(eval_env, agent, n_eps=5, obs_rms=obs_rms)
+            eval_log.append((ep, eval_fe))
+            writer.add_scalar("eval/formation_error", eval_fe, ep)
+            eval_fe_str = f"{eval_fe:>6.3f}"
+
+        if ep % args.log_interval == 0:
+            n = args.log_interval
+            elapsed = time.time() - start_time
+            print(
+                f"{ep:>8d} "
+                f"{np.mean(ep_returns[-n:]):>10.3f} "
+                f"{np.mean(ep_errors[-n:]):>10.3f} "
+                f"{eval_fe_str:>9} "
+                f"{losses['actor_loss']:>9.4f} "
+                f"{losses['entropy']:>9.4f}  "
+                f"[{elapsed:.0f}s]"
+            )
+
+    agent.save(os.path.join(ckpt_dir, "final.pt"))
+    plot_learning_curves(
+        ep_returns, ep_errors, args.seed,
+        save_path=os.path.join(save_dir, "learning_curve.png"),
+    )
+    traj_fe = visualize_trajectory(
+        eval_env, agent,
+        save_path=os.path.join(save_dir, "trajectory.png"),
+        obs_rms=obs_rms,
+    )
+
+    init_fe_eval   = eval_log[0][1]
+    final_fe_eval  = eval_log[-1][1]
+    reduction_eval = (init_fe_eval - final_fe_eval) / (init_fe_eval + 1e-8) * 100.0
+
+    writer.close()
+
+    print(f"\n{'─'*60}")
+    print(f"Saved: {save_dir}/learning_curve.png | trajectory.png")
+    print(f"\n=== Phase 4 Sanity Check (deterministic eval 기준) ===")
+    print(f"  초기 eval (random policy):  {init_fe_eval:.3f} m  [ep=0]")
+    print(f"  최종 eval (학습 후):         {final_fe_eval:.3f} m  [ep={eval_log[-1][0]}]")
+    print(f"  Reduction: {reduction_eval:.1f}%")
+    print(f"  Trajectory mean error: {traj_fe:.3f} m")
+    passed = reduction_eval > 50.0
+    print(f"  결과 (>50% 감소): {'✅ PASS' if passed else '❌ FAIL'}")
+
+    return {
+        "seed":          args.seed,
+        "init_fe_eval":  init_fe_eval,
+        "final_fe_eval": final_fe_eval,
+        "reduction_pct": reduction_eval,
+        "passed":        passed,
+    }
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="NRPO training for V-formation")
+    parser.add_argument("--seed",          type=int,   default=0)
+    parser.add_argument("--n_episodes",    type=int,   default=1000)
+    parser.add_argument("--G",             type=int,   default=10)
+    parser.add_argument("--n_epochs",      type=int,   default=4)
+    parser.add_argument("--graph_type",    type=str,   default="full")
+    parser.add_argument("--log_interval",  type=int,   default=50)
+    parser.add_argument("--eval_interval", type=int,   default=50)
+    parser.add_argument("--reward_scale",  type=float, default=0.1)
+    parser.add_argument("--lambda_forward", type=float, default=0.0)
+    parser.add_argument("--entropy_coeff",  type=float, default=0.0)
+    parser.add_argument("--save_dir",      type=str,   default="results/nrpo")
+    args = parser.parse_args()
+
+    train(args)

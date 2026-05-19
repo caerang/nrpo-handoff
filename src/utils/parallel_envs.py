@@ -98,7 +98,8 @@ def collect_parallel_rollouts(
     ])  # [G, N]
 
     return {
-        "returns":          returns,
+        "returns":          returns,       # [G, N]     discounted — M²GRPO용
+        "rewards":          all_rewards,   # [G, T, N]  step-level — NRPO용
         "obs":              all_obs,
         "raw_obs":          all_raw_obs,
         "actions":          all_actions,
