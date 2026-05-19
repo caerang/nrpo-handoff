@@ -139,6 +139,7 @@ def train(args) -> dict:
     print(f"\n{'='*60}")
     print(f"NRPO Training | seed={args.seed} | device={device_str}")
     print(f"episodes={args.n_episodes} | G={args.G} | graph={args.graph_type}")
+    print(f"lr={args.lr} | adv_clip={args.adv_clip}")
     print(f"save → {save_dir}")
     print(f"{'='*60}")
 
@@ -158,7 +159,7 @@ def train(args) -> dict:
         neighbor_graph=neighbor_graph,
         G=args.G,
         clip_eps=0.2,
-        lr=1e-3,
+        lr=args.lr,
         n_epochs=args.n_epochs,
         max_grad_norm=0.5,
         entropy_coeff=args.entropy_coeff,
@@ -290,9 +291,11 @@ if __name__ == "__main__":
     parser.add_argument("--eval_interval", type=int,   default=50)
     parser.add_argument("--reward_scale",  type=float, default=0.1)
     parser.add_argument("--lambda_forward", type=float, default=0.0)
+    parser.add_argument("--lr",             type=float, default=3e-4,
+                        help="Actor learning rate. 기본 3e-4 (1e-3 대비 step-level 분산 보상)")
     parser.add_argument("--entropy_coeff",  type=float, default=0.0)
-    parser.add_argument("--adv_clip",       type=float, default=10.0,
-                        help="NRPO advantage 클리핑 범위. 0=비활성. 기본 10.0")
+    parser.add_argument("--adv_clip",       type=float, default=5.0,
+                        help="NRPO advantage 클리핑 범위. 0=비활성. 기본 5.0")
     parser.add_argument("--save_dir",      type=str,   default="results/nrpo")
     args = parser.parse_args()
 
