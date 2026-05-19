@@ -200,7 +200,7 @@ def train(args) -> dict:
 
         # 2. NRPO advantage: step-level, 이웃 z-score [G, T, N]
         advantages = compute_nrpo_advantages(
-            buf["rewards"], neighbor_graph, eps=1e-8
+            buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip
         )
 
         # 3. PPO-clip update
@@ -291,6 +291,8 @@ if __name__ == "__main__":
     parser.add_argument("--reward_scale",  type=float, default=0.1)
     parser.add_argument("--lambda_forward", type=float, default=0.0)
     parser.add_argument("--entropy_coeff",  type=float, default=0.0)
+    parser.add_argument("--adv_clip",       type=float, default=10.0,
+                        help="NRPO advantage 클리핑 범위. 0=비활성. 기본 10.0")
     parser.add_argument("--save_dir",      type=str,   default="results/nrpo")
     args = parser.parse_args()
 

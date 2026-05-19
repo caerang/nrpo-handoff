@@ -56,6 +56,7 @@ def compute_nrpo_advantages(
     rewards: np.ndarray,         # [G, T, N]  step-level (reward_scale 적용 후)
     neighbor_graph: np.ndarray,  # [N, N]     adjacency matrix
     eps: float = 1e-8,
+    adv_clip: float = 10.0,      # z-score 계산 후 magnitude 클리핑 (0 = 비활성)
 ) -> np.ndarray:                  # [G, T, N]
     """NRPO step-level advantage: 이웃 에이전트 보상 대비 z-score.
 
@@ -63,10 +64,15 @@ def compute_nrpo_advantages(
       nbr = {k : neighbor_graph[i, k] > 0}
       μ = mean(r^k_{j,t} for k in nbr)
       σ = std (r^k_{j,t} for k in nbr)
-      A^i_{j,t} = (r^i_{j,t} - μ) / (σ + ε)
+      A^i_{j,t} = clip((r^i_{j,t} - μ) / (σ + ε), -adv_clip, adv_clip)
 
     분자 (r^i - μ^N(i))는 정규화 Graph Laplacian L_rw의 i번째 원소와 동치.
     → docs/nrpo-laplacian-proof.md 참조.
+
+    adv_clip 필요성: N=3 full graph에서 이웃 수=2이므로 std ≈ 0일 때
+    z-score가 수백~수억으로 폭발한다 (특히 충돌 발생 시).
+    PPO의 log_ratio.clamp(-5,5)만으로는 gradient 크기를 제어하기 어려워
+    advantage 단계에서 직접 클리핑한다.
     """
     G, T, N = rewards.shape
     advantages = np.zeros_like(rewards)
@@ -77,6 +83,9 @@ def compute_nrpo_advantages(
         mu      = nbr_r.mean(axis=-1)                   # [G, T]
         sigma   = nbr_r.std(axis=-1)                    # [G, T]
         advantages[:, :, i] = (rewards[:, :, i] - mu) / (sigma + eps)
+
+    if adv_clip > 0:
+        advantages = np.clip(advantages, -adv_clip, adv_clip)
 
     return advantages.astype(np.float32)
 

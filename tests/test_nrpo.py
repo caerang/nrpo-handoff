@@ -151,6 +151,27 @@ class TestComputeNrpoAdvantages:
         assert np.isfinite(adv_same).all()
         assert (np.abs(adv_same) < 1e-3).all()
 
+    def test_advantage_clipping_bounds_explosion(self):
+        """std=0 케이스: adv_clip이 없으면 폭발, 있으면 bounded."""
+        # agent 0의 이웃 {1,2}: r^1=r^2=3.0 → std=0 → raw z-score = -2e8
+        rewards = np.array([[[1.0, 3.0, 3.0]]], dtype=np.float32)
+        graph = make_neighbor_graph(3, "full")
+
+        # adv_clip=0 (비활성): 폭발
+        adv_raw = compute_nrpo_advantages(rewards, graph, eps=1e-8, adv_clip=0.0)
+        assert abs(adv_raw[0, 0, 0]) > 1e6, "should explode without clipping"
+
+        # adv_clip=5.0: clamp
+        adv_clipped = compute_nrpo_advantages(rewards, graph, eps=1e-8, adv_clip=5.0)
+        assert abs(adv_clipped[0, 0, 0]) <= 5.0 + 1e-6, "should be clipped to ±5"
+
+        # 기본값(adv_clip=10.0): 정상 범위 값은 변경 없음
+        rewards_normal = np.array([[[1.0, 2.0, 4.0]]], dtype=np.float32)
+        adv_default = compute_nrpo_advantages(rewards_normal, graph, eps=0.0, adv_clip=10.0)
+        # adv[0,0,0]=-2.0, adv[0,0,1]≈-0.33, adv[0,0,2]=5.0 → 모두 [-10,10] 내
+        assert abs(adv_default[0, 0, 0] - (-2.0)) < 1e-5   # 클리핑 없이 원래 값
+        assert abs(adv_default[0, 0, 2] -   5.0)  < 1e-5
+
     def test_different_from_magrpo_axis(self):
         """NRPO(axis=neighbor)와 MAGRPO(axis=env)는 다른 결과를 냄.
 
