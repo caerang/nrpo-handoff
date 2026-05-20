@@ -283,7 +283,7 @@ def train(args) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="NRPO training for V-formation")
     parser.add_argument("--seed",          type=int,   default=0)
-    parser.add_argument("--n_episodes",    type=int,   default=1000)
+    parser.add_argument("--n_episodes",    type=int,   default=1500)
     parser.add_argument("--G",             type=int,   default=10)
     parser.add_argument("--n_epochs",      type=int,   default=4)
     parser.add_argument("--graph_type",    type=str,   default="full")
@@ -291,8 +291,8 @@ if __name__ == "__main__":
     parser.add_argument("--eval_interval", type=int,   default=50)
     parser.add_argument("--reward_scale",  type=float, default=0.1)
     parser.add_argument("--lambda_forward", type=float, default=0.0)
-    parser.add_argument("--lr",             type=float, default=3e-4,
-                        help="Actor learning rate. 기본 3e-4 (1e-3 대비 step-level 분산 보상)")
+    parser.add_argument("--lr",             type=float, default=5e-4,
+                        help="Actor learning rate. 기본 5e-4 (1e-3 발산·3e-4 수렴 너무 느림)")
     parser.add_argument("--entropy_coeff",  type=float, default=0.0)
     parser.add_argument("--adv_clip",       type=float, default=5.0,
                         help="NRPO advantage 클리핑 범위. 0=비활성. 기본 5.0")
