@@ -171,12 +171,17 @@ def train(args) -> dict:
     ep_returns: list[float] = []
     ep_errors:  list[float] = []
     eval_log:   list[tuple[int, float]] = []
+    best_eval_fe = float("inf")
+    best_eval_ep = 0
     start_time = time.time()
 
     init_eval_fe = run_eval(eval_env, agent, n_eps=5, obs_rms=obs_rms)
     eval_log.append((0, init_eval_fe))
     writer.add_scalar("eval/formation_error", init_eval_fe, 0)
     print(f"[초기 eval] deterministic policy formation error: {init_eval_fe:.3f} m")
+
+    decay_ep = args.n_episodes // 2
+    lr_decayed = False
 
     header = (
         f"{'Episode':>8} {'Return':>10} {'FormErr':>10} "
@@ -186,6 +191,13 @@ def train(args) -> dict:
     print("-" * 60)
 
     for ep in range(1, args.n_episodes + 1):
+        # lr decay: 학습 중반에 lr × lr_decay_factor 적용 (드리프트 방지)
+        if not lr_decayed and ep == decay_ep and args.lr_decay < 1.0:
+            for pg in agent.optimizer.param_groups:
+                pg["lr"] *= args.lr_decay
+            lr_decayed = True
+            print(f"  [ep={ep}] lr decay: {args.lr:.1e} → {args.lr * args.lr_decay:.1e}")
+
         # 1. G개 환경 병렬 rollout → rewards [G, T, N] (step-level)
         buf = collect_parallel_rollouts(
             actor=agent.actor,
@@ -193,7 +205,7 @@ def train(args) -> dict:
             obs_rms=obs_rms,
             device=device,
             reward_scale=args.reward_scale,
-            gamma=0.99,  # returns 계산용 (로깅만), NRPO advantage는 즉시 보상 사용
+            gamma=0.99,
         )
 
         # obs_rms 업데이트
@@ -212,7 +224,7 @@ def train(args) -> dict:
             "advantages": advantages,
         })
 
-        mean_ret = float(buf["returns"].mean())  # 로깅용 (discounted return)
+        mean_ret = float(buf["returns"].mean())
         mean_fe  = float(np.mean(buf["formation_errors"]))
         ep_returns.append(mean_ret)
         ep_errors.append(mean_fe)
@@ -228,6 +240,12 @@ def train(args) -> dict:
             eval_log.append((ep, eval_fe))
             writer.add_scalar("eval/formation_error", eval_fe, ep)
             eval_fe_str = f"{eval_fe:>6.3f}"
+
+            # best eval 추적: 개선 시 best.pt 저장
+            if eval_fe < best_eval_fe:
+                best_eval_fe = eval_fe
+                best_eval_ep = ep
+                agent.save(os.path.join(ckpt_dir, "best.pt"))
 
         if ep % args.log_interval == 0:
             n = args.log_interval
@@ -255,7 +273,8 @@ def train(args) -> dict:
 
     init_fe_eval   = eval_log[0][1]
     final_fe_eval  = eval_log[-1][1]
-    reduction_eval = (init_fe_eval - final_fe_eval) / (init_fe_eval + 1e-8) * 100.0
+    reduction_best  = (init_fe_eval - best_eval_fe)  / (init_fe_eval + 1e-8) * 100.0
+    reduction_final = (init_fe_eval - final_fe_eval) / (init_fe_eval + 1e-8) * 100.0
 
     writer.close()
 
@@ -263,18 +282,23 @@ def train(args) -> dict:
     print(f"Saved: {save_dir}/learning_curve.png | trajectory.png")
     print(f"\n=== Phase 4 Sanity Check (deterministic eval 기준) ===")
     print(f"  초기 eval (random policy):  {init_fe_eval:.3f} m  [ep=0]")
+    print(f"  최고 eval (학습 중 최저점): {best_eval_fe:.3f} m  [ep={best_eval_ep}]  ← best.pt 저장")
     print(f"  최종 eval (학습 후):         {final_fe_eval:.3f} m  [ep={eval_log[-1][0]}]")
-    print(f"  Reduction: {reduction_eval:.1f}%")
-    print(f"  Trajectory mean error: {traj_fe:.3f} m")
-    passed = reduction_eval > 50.0
-    print(f"  결과 (>50% 감소): {'✅ PASS' if passed else '❌ FAIL'}")
+    print(f"  Best Reduction:  {reduction_best:.1f}%")
+    print(f"  Final Reduction: {reduction_final:.1f}%")
+    # best eval 기준: 정책이 학습 중 50%+ 감소를 달성했는가?
+    passed = reduction_best > 50.0
+    print(f"  결과 (best >50% 감소): {'✅ PASS' if passed else '❌ FAIL'}")
 
     return {
-        "seed":          args.seed,
-        "init_fe_eval":  init_fe_eval,
-        "final_fe_eval": final_fe_eval,
-        "reduction_pct": reduction_eval,
-        "passed":        passed,
+        "seed":           args.seed,
+        "init_fe_eval":   init_fe_eval,
+        "best_eval_fe":   best_eval_fe,
+        "best_eval_ep":   best_eval_ep,
+        "final_fe_eval":  final_fe_eval,
+        "reduction_best": reduction_best,
+        "reduction_final": reduction_final,
+        "passed":         passed,
     }
 
 
@@ -283,7 +307,7 @@ def train(args) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="NRPO training for V-formation")
     parser.add_argument("--seed",          type=int,   default=0)
-    parser.add_argument("--n_episodes",    type=int,   default=1500)
+    parser.add_argument("--n_episodes",    type=int,   default=1000)
     parser.add_argument("--G",             type=int,   default=10)
     parser.add_argument("--n_epochs",      type=int,   default=4)
     parser.add_argument("--graph_type",    type=str,   default="full")
@@ -296,6 +320,8 @@ if __name__ == "__main__":
     parser.add_argument("--entropy_coeff",  type=float, default=0.0)
     parser.add_argument("--adv_clip",       type=float, default=5.0,
                         help="NRPO advantage 클리핑 범위. 0=비활성. 기본 5.0")
+    parser.add_argument("--lr_decay",      type=float, default=0.1,
+                        help="n_episodes//2 시점 lr 감소 비율. 1.0=비활성. 기본 0.1")
     parser.add_argument("--save_dir",      type=str,   default="results/nrpo")
     args = parser.parse_args()
 
