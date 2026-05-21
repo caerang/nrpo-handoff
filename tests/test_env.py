@@ -85,3 +85,74 @@ class TestLambdaForwardFix:
         assert errors[0] == pytest.approx(0.0, abs=1e-6), (
             f"리더의 formation error={errors[0]:.6f} ≠ 0"
         )
+
+
+class TestN5Environment:
+    """N=5 V-formation 환경 확장 테스트."""
+
+    def test_obs_dim_n5(self):
+        """N=5: obs_dim = 2+2+2+2*(5-1)+2*(5-1) = 6+16 = 22."""
+        env = VFormationEnv(n_agents=5, max_steps=10)
+        assert env.obs_dim == 22, f"obs_dim={env.obs_dim}, expected 22"
+
+    def test_obs_dim_formula_generic(self):
+        """obs_dim = 6 + 4*(N-1) for any N."""
+        for n in [3, 5, 7]:
+            env = VFormationEnv(n_agents=n, max_steps=5)
+            expected = 6 + 4 * (n - 1)
+            assert env.obs_dim == expected, f"N={n}: obs_dim={env.obs_dim} ≠ {expected}"
+
+    def test_n5_formation_offsets_shape(self):
+        """N=5 환경의 formation offsets shape = (5, 2)."""
+        env = VFormationEnv(n_agents=5, max_steps=5)
+        assert env.formation_offsets.shape == (5, 2)
+
+    def test_n5_formation_offsets_symmetric(self):
+        """N=5 V-formation: 같은 depth의 좌우 에이전트는 y축 대칭."""
+        env = VFormationEnv(n_agents=5, max_steps=5)
+        offsets = env.formation_offsets
+        # pair 1: F1(idx=1)와 F2(idx=2)
+        assert abs(offsets[1, 0] - offsets[2, 0]) < 1e-6, "pair1: x offsets differ"
+        assert abs(offsets[1, 1] + offsets[2, 1]) < 1e-6, "pair1: y offsets not symmetric"
+        # pair 2: F3(idx=3)와 F4(idx=4)
+        assert abs(offsets[3, 0] - offsets[4, 0]) < 1e-6, "pair2: x offsets differ"
+        assert abs(offsets[3, 1] + offsets[4, 1]) < 1e-6, "pair2: y offsets not symmetric"
+
+    def test_n5_offsets_deeper_than_n3(self):
+        """N=5의 outer pair는 N=3의 inner pair보다 뒤에 위치해야 한다."""
+        env = VFormationEnv(n_agents=5, max_steps=5)
+        offsets = env.formation_offsets
+        # outer pair x offset (indices 3,4) < inner pair x offset (indices 1,2) < 0
+        assert offsets[3, 0] < offsets[1, 0] < 0, "outer pair must be further back"
+
+    def test_n3_offsets_backward_compat(self):
+        """N=3 환경의 offsets가 기존 값과 동일 (하위 호환성)."""
+        env = VFormationEnv(n_agents=3, max_steps=5)
+        expected = np.array([[0.0, 0.0], [-1.0, 0.7], [-1.0, -0.7]], dtype=np.float32)
+        np.testing.assert_allclose(env.formation_offsets, expected, atol=1e-6)
+
+    def test_n5_reset_returns_correct_obs_shape(self):
+        """N=5 reset() → obs dict의 각 value shape = (22,)."""
+        env = VFormationEnv(n_agents=5, max_steps=10, seed=42)
+        obs = env.reset()
+        assert len(obs) == 5
+        for i in range(5):
+            assert obs[i].shape == (22,), f"agent {i}: obs shape {obs[i].shape} ≠ (22,)"
+
+    def test_n5_step_without_error(self):
+        """N=5 환경에서 1 episode rollout이 에러 없이 완료된다."""
+        env = VFormationEnv(n_agents=5, max_steps=20, seed=0)
+        obs = env.reset()
+        for _ in range(20):
+            actions = {i: np.zeros(2, dtype=np.float32) for i in range(5)}
+            obs, rewards, dones, infos = env.step(actions)
+            assert len(rewards) == 5
+            assert len(infos) == 5
+        assert all(dones.values())
+
+    def test_n5_leader_formation_error_zero(self):
+        """N=5에서도 리더(i=0)의 formation error는 항상 0."""
+        env = VFormationEnv(n_agents=5, max_steps=5, seed=0)
+        env.reset()
+        errors = env._formation_errors()
+        assert errors[0] == pytest.approx(0.0, abs=1e-6)

@@ -141,17 +141,17 @@ def train(args) -> dict:
     device_str = "cuda" if torch.cuda.is_available() else "cpu"
     device = torch.device(device_str)
     print(f"\n{'='*60}")
-    print(f"M²GRPO Training | seed={args.seed} | device={device_str}")
+    print(f"M²GRPO Training | seed={args.seed} | device={device_str} | N={args.n_agents}")
     print(f"episodes={args.n_episodes} | G={args.G} | save → {save_dir}")
     print(f"{'='*60}")
 
     # G개 병렬 환경: 각자 독립 seed
     envs = [
-        VFormationEnv(n_agents=3, max_steps=100, seed=args.seed * 100 + j,
+        VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed * 100 + j,
                       lambda_forward=args.lambda_forward)
         for j in range(args.G)
     ]
-    eval_env = VFormationEnv(n_agents=3, max_steps=100, seed=args.seed)
+    eval_env = VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed)
 
     agent = M2GRPO(
         obs_dim=envs[0].obs_dim,
@@ -288,6 +288,8 @@ def train(args) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="M²GRPO training for V-formation")
     parser.add_argument("--seed",          type=int,   default=0)
+    parser.add_argument("--n_agents",      type=int,   default=3,
+                        help="에이전트 수 (기본 3)")
     parser.add_argument("--n_episodes",    type=int,   default=1000)
     parser.add_argument("--G",             type=int,   default=10,
                         help="병렬 환경 수 (기본 10)")

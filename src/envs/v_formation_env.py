@@ -28,15 +28,29 @@ from typing import Dict, List, Optional, Tuple
 
 
 class VFormationEnv:
-    # V-formation 목표 오프셋 (리더 i=0 기준 상대 좌표, 이동 방향 = +x)
-    # leader  : offset (0,  0)
-    # follower1: offset (-1.0,  0.7)  ← 뒤 왼쪽
-    # follower2: offset (-1.0, -0.7)  ← 뒤 오른쪽
-    FORMATION_OFFSETS = np.array([
-        [ 0.0,  0.0],
-        [-1.0,  0.7],
-        [-1.0, -0.7],
-    ], dtype=np.float32)
+    """V-formation 환경.
+
+    Formation offsets (리더 i=0 기준 상대 좌표, 이동 방향 = +x):
+      N=3: leader(0,0) / F1(-1, +0.7) / F2(-1, -0.7)
+      N=5: + F3(-2, +1.4) / F4(-2, -1.4)
+      N=7: + F5(-3, +2.1) / F6(-3, -2.1)
+      ...
+    pair k (1-indexed): x = -k*1.0, y = ±k*0.7
+    """
+
+    @staticmethod
+    def _build_formation_offsets(n_agents: int) -> np.ndarray:
+        """n_agents에 맞는 V-formation offset 배열 [N, 2] 생성."""
+        offsets = [[0.0, 0.0]]  # leader
+        pair, i = 1, 1
+        while i < n_agents:
+            offsets.append([-pair * 1.0,  pair * 0.7])   # 왼쪽
+            i += 1
+            if i < n_agents:
+                offsets.append([-pair * 1.0, -pair * 0.7])  # 오른쪽
+                i += 1
+            pair += 1
+        return np.array(offsets, dtype=np.float32)
 
     def __init__(
         self,
@@ -62,6 +76,9 @@ class VFormationEnv:
         self.lambda_formation = lambda_formation
         self.lambda_collision = lambda_collision
         self.lambda_forward = lambda_forward
+
+        # n_agents에 맞는 V-formation offsets (인스턴스 속성)
+        self.formation_offsets = self._build_formation_offsets(n_agents)
 
         # 관측 차원: 2(pos) + 2(vel) + 2(goal) + 2*(N-1)(nbr pos) + 2*(N-1)(nbr vel)
         self.obs_dim = 2 + 2 + 2 + 2 * (n_agents - 1) + 2 * (n_agents - 1)
@@ -92,7 +109,7 @@ class VFormationEnv:
             # ±0.5m → ±1.5m: 랜덤 policy가 이미 0.4m error 달성 (ceiling effect 방지)
             # 학습 목표: 1.1m → 0.5m (50%+ 감소)
             noise = self.rng.uniform(-1.5, 1.5, size=2).astype(np.float32)
-            self.positions[i] = leader_pos + self.FORMATION_OFFSETS[i] + noise
+            self.positions[i] = leader_pos + self.formation_offsets[i] + noise
 
         self.velocities = self.rng.uniform(-0.2, 0.2, size=(self.n_agents, 2)).astype(np.float32)
         self.step_count = 0
@@ -218,7 +235,7 @@ class VFormationEnv:
 
     def _get_formation_goals(self) -> np.ndarray:
         """각 에이전트의 절대 목표 위치 [N, 2] (리더 위치 기준 오프셋)."""
-        return self.positions[0] + self.FORMATION_OFFSETS
+        return self.positions[0] + self.formation_offsets
 
     def _formation_errors(self) -> np.ndarray:
         """각 에이전트의 formation 오차 (목표까지 거리) [N]."""

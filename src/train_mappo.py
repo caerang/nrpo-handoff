@@ -211,11 +211,11 @@ def train(args) -> dict:
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"\n{'='*60}")
-    print(f"MAPPO Training | seed={args.seed} | device={device}")
+    print(f"MAPPO Training | seed={args.seed} | device={device} | N={args.n_agents}")
     print(f"episodes={args.n_episodes} | save → {save_dir}")
     print(f"{'='*60}")
 
-    env     = VFormationEnv(n_agents=3, max_steps=100, seed=args.seed,
+    env     = VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed,
                             lambda_forward=args.lambda_forward)
     mappo = MAPPO(
         obs_dim=env.obs_dim,
@@ -360,6 +360,8 @@ def train(args) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="MAPPO sanity check for V-formation")
     parser.add_argument("--seed",          type=int,   default=0)
+    parser.add_argument("--n_agents",      type=int,   default=3,
+                        help="에이전트 수. 기본 3 (N=5,7 확장 실험용)")
     parser.add_argument("--n_episodes",    type=int,   default=500)
     parser.add_argument("--log_interval",  type=int,   default=50)
     parser.add_argument("--eval_interval", type=int,   default=50,

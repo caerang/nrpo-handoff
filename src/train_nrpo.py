@@ -137,18 +137,18 @@ def train(args) -> dict:
     device_str = "cuda" if torch.cuda.is_available() else "cpu"
     device = torch.device(device_str)
     print(f"\n{'='*60}")
-    print(f"NRPO Training | seed={args.seed} | device={device_str}")
+    print(f"NRPO Training | seed={args.seed} | device={device_str} | N={args.n_agents}")
     print(f"episodes={args.n_episodes} | G={args.G} | graph={args.graph_type}")
     print(f"lr={args.lr} | adv_clip={args.adv_clip}")
     print(f"save → {save_dir}")
     print(f"{'='*60}")
 
     envs = [
-        VFormationEnv(n_agents=3, max_steps=100, seed=args.seed * 100 + j,
+        VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed * 100 + j,
                       lambda_forward=args.lambda_forward)
         for j in range(args.G)
     ]
-    eval_env = VFormationEnv(n_agents=3, max_steps=100, seed=args.seed)
+    eval_env = VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed)
 
     neighbor_graph = make_neighbor_graph(envs[0].n_agents, args.graph_type)
 
@@ -307,6 +307,8 @@ def train(args) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="NRPO training for V-formation")
     parser.add_argument("--seed",          type=int,   default=0)
+    parser.add_argument("--n_agents",      type=int,   default=3,
+                        help="에이전트 수 (기본 3). N=5 실험: --n_agents 5")
     parser.add_argument("--n_episodes",    type=int,   default=1000)
     parser.add_argument("--G",             type=int,   default=10)
     parser.add_argument("--n_epochs",      type=int,   default=4)
