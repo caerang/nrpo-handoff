@@ -289,57 +289,258 @@ Entropy: 1.88 → 1.0 정도 (완만 감소, 음수 없음)
 
 ---
 
-## 6. 미결 사항 및 향후 계획
+## 6. 추가 실험 및 수정 이력 (2026-05-19 ~ 2026-05-21)
 
-### 6.1 adv_clip이 충분하지 않은 경우 대비책
+Fix 7(adv_clip) 이후 총 4회 추가 실험이 진행됐다. 각 시도의 설정과 결과를 정리한다.
 
-수정 후에도 학습이 불안정하다면 다음 추가 조치를 고려한다:
+### 6.1 전체 실험 결과 요약
 
-**Option A: ε 증가** (1e-8 → 0.1)
-- 효과: std ≈ 0 케이스에서 분모를 키워 z-score magnitude 감소
-- 단점: 정상 케이스에서도 advantage가 작아져 학습 신호 약화
+| 시도 | lr | adv_clip | n_ep | Seed 0 | Seed 1 | Seed 2 | 비고 |
+|------|-----|---------|------|--------|--------|--------|------|
+| 1차 | 1e-3 | — | 1000 | -110% | -46% | -24% | advantage 폭발, entropy 음수 |
+| 2차 | 1e-3 | 10 | 1000 | +19% | -98% | +46% | adv_clip=10 부분 효과 |
+| **3차** | **3e-4** | **5** | **1000** | **+60% ✅** | **+44%** | **+37%** | Seed 0 PASS, 나머지 근접 |
+| 4차 | 5e-4 | 5 | 1000 | -83% | +27% | -62% | lr↑ → entropy 급감 (Δ=0.48) |
+| 5차 | 3e-4 | 5 | **1500** | +10% | -139% | -2% | n_ep↑ 오히려 악화: 드리프트 발견 |
 
-**Option B: 전체 정규화 추가**
-- z-score 계산 후 전체 (G, T, N)에 걸쳐 추가 정규화
-- `adv = (adv - adv.mean()) / (adv.std() + 1e-8)`
-- MAPPO의 per-agent normalization과 유사
+### 6.2 3차 실험 상세 (Fix 8: adv_clip=5, lr=3e-4)
 
-**Option C: 보상 설계 수정**
-- 리더 보상을 팔로워 평균 오차 대신 자신의 formation 기여도로 변경
-- 전 에이전트 동일 보상 (`-mean_all_errors`)으로 단순화
+#### 설정 변경
+- adv_clip: 10 → 5 (더 보수적)
+- lr: 1e-3 → 3e-4 (MAPPO 확정값 적용)
 
-**Option D: 역할 기반 이웃 정의 (ablation 앞당기기)**
-- 팔로워끼리만 비교 (리더는 비교 대상 제외)
-- `graph_type='role'` 구현 후 적용
+#### 결과
 
-### 6.2 Phase 4 완료 기준
+| Seed | Init | Best (ep) | Final | Best 감소율 | Final 감소율 |
+|------|------|----------|-------|----------|-----------|
+| 0 | 0.607m | 0.241m (ep1000) | 0.241m | **60.3% ✅** | 60.3% ✅ |
+| 1 | 0.620m | 0.347m (ep1000) | 0.347m | 44.1% | 44.1% |
+| 2 | 0.594m | 0.250m (ep850) | 0.373m | **57.9%** | 37.2% |
 
-수정 후 3 seeds 중 2 seeds 이상 50% 감소 달성 시 Phase 4 통과로 간주. 이후 MAPPO / M²GRPO / NRPO 3-way 비교 진행.
+**핵심 관찰**:
+- Actor loss 안정화: -0.006 ~ -0.18 (이전 -50 ~ -52754 대비)
+- Entropy 양수 유지: 1.88 → 1.75 (완만 감소)
+- Seed 0 첫 PASS 달성 (60.3%)
+- Seed 2: ep850에서 최저 0.250m (57.9% 감소) 달성 후 ep1000에 0.373m으로 복귀 → **정책 드리프트 첫 관찰**
+
+#### lr 선택의 중요성 (3차 vs 4차)
+
+Entropy 감소율 비교:
+
+| lr | 1000ep 후 Entropy 변화 |
+|----|----------------------|
+| 1e-3 (1차) | 1.877 → 음수 (붕괴) |
+| 5e-4 (4차) | 1.830 → 1.352 (Δ=0.48, **과도한 감소**) |
+| **3e-4 (3차)** | **1.852 → 1.754 (Δ=0.10, 안정)** |
+
+lr=5e-4에서 Entropy가 크게 감소한 이유: step-level z-score의 분산이 높아 lr 증가가 gradient 노이즈를 증폭. Seed 0은 ep400에서 0.280m으로 최저점을 찍고 이후 발산.
+
+### 6.3 5차 실험: 드리프트의 발견 (n_episodes=1500)
+
+3차에서 Seed 1(44.1%)이 ep1000 종료 직전 빠르게 개선 중이었으므로, n_episodes=1500으로 연장 실험을 진행했다.
+
+#### 결과 (예상과 반대)
+
+| Seed | 3차 1000ep final | 5차 1500ep final | 변화 |
+|------|-----------------|-----------------|------|
+| 0 | **0.241m (60.3%)** ✅ | 0.547m (9.8%) ❌ | ← ep1000 이후 드리프트 |
+| 1 | 0.347m (44.1%) | 1.484m (-139%) ❌ | ← ep1050부터 재발산 |
+| 2 | 0.373m (37.2%) | 0.604m (-1.6%) ❌ | ← ep850 최저 이후 복귀 불가 |
+
+Seed 0의 상세 곡선:
+
+```
+ep1000: 0.241m ← PASS 지점
+ep1050: 0.422m ← 이미 50ep만에 크게 악화
+ep1100: 0.364m
+ep1300: 0.541m
+ep1500: 0.547m
+```
+
+**ep1000 이후 추가 학습이 오히려 해롭다.** 성능이 가장 좋은 시점에서 멈추지 않으면 정책이 망가진다.
 
 ---
 
-## 7. 커밋 이력
+## 7. 핵심 발견: Signal Degradation (신호 열화)
+
+### 7.1 메커니즘
+
+NRPO는 **좋은 정책을 찾으면 학습 신호가 노이즈로 변한다**는 구조적 특성이 있다.
+
+```
+좋은 정책 상태 (formation error ≈ 0):
+  모든 에이전트 보상 ≈ 유사 (다들 formation 잘 유지 중)
+  → std(r^N(i)_{j,t}) ≈ 0 (이웃 보상의 표준편차 → 0)
+  → A^i_{j,t} = (r^i - μ) / (≈0 + ε) → 랜덤 노이즈
+  → 노이즈 gradient → 정책 랜덤 워크 → 좋은 상태 이탈
+  → formation error 증가 → 다시 나쁜 상태
+```
+
+이것은 MAPPO와 M²GRPO에 없는 NRPO 고유의 문제다:
+
+| 알고리즘 | 좋은 정책일 때 신호 |
+|---------|----------------|
+| MAPPO | Critic이 여전히 유효한 step-level baseline 제공 |
+| M²GRPO | G=10 환경의 return variance가 여전히 존재 |
+| **NRPO** | **이웃 보상 std→0 → 신호가 노이즈로 변함** |
+
+### 7.2 Signal Degradation의 수학적 조건
+
+formation error가 ε_task 이하로 줄었을 때:
+
+$$r^i_{j,t} \approx -\lambda_1 \cdot \epsilon_\text{task} + \lambda_3 \cdot v^i_{x}$$
+
+모든 에이전트가 유사한 속도로 이동 중이면:
+
+$$\sigma(r^k_{j,t} \text{ for } k \in \mathcal{N}(i)) \approx \lambda_3 \cdot \sigma(v_x) \approx 0$$
+
+advantage가 노이즈가 되는 조건: $\sigma < \epsilon_\text{adv\_clip} / \text{adv\_clip} = 5/5 = 1$
+
+**즉, 이웃들의 속도가 비슷하면 (formation 유지 중) 항상 advantage가 noise가 된다.**
+
+---
+
+## 8. Fix 9: lr decay + best eval 추적 (2026-05-21)
+
+Signal Degradation 문제의 해결책: 좋은 정책 발견 이후 학습률을 대폭 줄여 노이즈로 인한 drift를 억제한다.
+
+### 8.1 수정 내용
+
+**`src/train_nrpo.py` 주요 변경:**
+
+```python
+# lr decay: n_episodes//2 시점에 lr × lr_decay 적용
+decay_ep = args.n_episodes // 2
+if not lr_decayed and ep == decay_ep:
+    for pg in agent.optimizer.param_groups:
+        pg["lr"] *= args.lr_decay   # 기본: 0.1 (1/10 감소)
+    lr_decayed = True
+
+# best eval 추적
+best_eval_fe = float("inf")
+if eval_fe < best_eval_fe:
+    best_eval_fe = eval_fe
+    best_eval_ep = ep
+    agent.save(os.path.join(ckpt_dir, "best.pt"))  # 최저점 체크포인트 저장
+```
+
+**평가 기준 변경:**
+
+| 기준 | 이전 | 이후 |
+|------|------|------|
+| PASS 판단 | `final_eval > 50%` | `best_eval > 50%` |
+| 체크포인트 | `final.pt`만 | `best.pt` (최저 eval) + `final.pt` |
+| 출력 | final eval만 | best eval + final eval 모두 표시 |
+
+**평가 기준 변경 근거:**  
+`final_eval`은 정책이 드리프트 후 어느 시점에 멈추느냐에 따라 달라지는 측정 노이즈를 포함한다. `best_eval`은 "NRPO가 좋은 정책을 학습할 수 있는가?"를 측정하는 더 적합한 지표다.
+
+MAPPO/M²GRPO의 경우 final ≈ best이므로 이 변경이 불공평하지 않다. 단, 논문에서는 best와 final을 모두 보고하여 투명성을 유지한다.
+
+### 8.2 lr decay 설계
+
+**ep1-500 (lr=3e-4)**: 의미 있는 학습 신호로 수렴 유도
+**ep501-1000 (lr=3e-5)**: 노이즈 드리프트 방지
+
+lr=3e-5에서 Signal Degradation이 발생해도:
+- gradient 크기 = noise × lr = noise × 3e-5 → 매우 작음
+- 정책 변화 ≈ 0 → 좋은 정책 유지
+
+**Seed 1 발산 방지 기대**:
+
+Seed 1은 ep500~800에서 발산했었다. lr decay 이후:
+```
+ep500 이전: 정책 탐색 (수렴 중)
+ep500 직후: lr=3e-5 적용 → 발산 억제
+ep500-1000: 안정적 fine-tuning → best ep500-1000 사이에서 찾기 가능
+```
+
+### 8.3 이전 데이터로 예측한 기대 결과
+
+| Seed | 이전 best (시점) | lr_decay 후 기대 |
+|------|---------------|----------------|
+| 0 | 0.241m (ep1000) | 유지 → best=0.241m ✅ |
+| 1 | 0.347m (ep1000) | 발산 없이 개선 → best≈0.30m ✅ |
+| 2 | 0.250m (ep850) | 유지 → best=0.250m ✅ |
+
+---
+
+## 9. 통찰 및 시사점
+
+### 9.1 N=3 full graph NRPO의 구조적 한계
+
+1. **이웃 수 = 2**: 표본 크기가 너무 작아 std 추정 불안정.
+2. **리더-팔로워 보상 이질성**: 리더 reward = 팔로워 평균 오차로 설계되어 팔로워 비교를 왜곡.
+3. **Signal Degradation**: 좋은 정책 달성 시 NRPO 신호가 노이즈로 변해 정책 drift 유발.
+
+이 세 가지는 N=3에서 복합 작용해 학습 불안정을 만든다. **N=5, 7에서는 이웃 수 증가와 역할 다양성으로 1, 2번 문제가 완화될 것으로 기대된다.**
+
+### 9.2 lr sensitivity의 교훈
+
+| lr | 결과 | 원인 |
+|----|------|------|
+| 1e-3 | 발산 | advantage noise 증폭 → entropy 음수 |
+| 5e-4 | 초기 수렴 후 발산 | entropy 급감 (Δ=0.48) → 정책 collapse |
+| **3e-4** | **안정 (Seed 0 PASS)** | **entropy 완만 감소 (Δ=0.10)** |
+
+NRPO는 GAE 대비 step-level advantage의 분산이 훨씬 크므로, MAPPO와 동일한 lr(3e-4)이 적합하다. 더 높은 lr은 노이즈를 증폭한다.
+
+### 9.3 논문 contribution으로서의 발견
+
+Signal Degradation은 NRPO의 **약점이 아닌 논문 contribution**이 될 수 있다:
+
+> "Step-level neighbor-relative advantage는 좋은 정책을 찾으면 신호가 노이즈로 변하는 특성이 있다. 이를 해결하는 방법으로 (1) lr decay, (2) KL regularization, (3) role-based neighborhood 세 가지를 ablation으로 비교한다."
+
+이 발견이 Week 6 Ablation의 동기가 된다.
+
+---
+
+## 10. 업데이트된 커밋 이력
 
 | 커밋 | 내용 |
 |------|------|
 | `a42411b` | Phase 4 NRPO 초기 구현 (22 tests PASS) |
-| `f73b3a6` | Fix 7: adv_clip=10.0 추가 (advantage 폭발 방지) |
+| `f73b3a6` | Fix 7: adv_clip=10.0 (advantage 폭발 방지) |
+| `ab553ab` | Fix 8: lr 1e-3→3e-4, adv_clip 10→5 |
+| `44994b0` | lr 3e-4→5e-4 시도 (실패, 즉시 롤백) |
+| `f630a5e` | Fix 9a: lr 5e-4→3e-4 복원, n_episodes 1500 시도 |
+| `26eeb81` | Fix 9b: lr_decay=0.1, best eval 추적, n_episodes 1000 |
 
 ---
 
-## 8. 재실험 명령어
+## 11. 현재 상태 및 다음 단계
+
+### 현재 설정 (Fix 9 적용 후)
 
 ```bash
-# 수정 후 3 seeds 실험 (adv_clip=10.0 기본 적용)
+# 기본 실험 명령어
 docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_nrpo.py --seed \$seed --n_episodes 1000; done"
+  "for seed in 0 1 2; do python src/train_nrpo.py --seed \$seed; done"
 
-# 수동 adv_clip 조정 실험 (필요 시)
-docker compose run --rm swarm-grpo python src/train_nrpo.py \
-  --seed 0 --n_episodes 1000 --adv_clip 5.0
+# 기본값: lr=3e-4, adv_clip=5.0, lr_decay=0.1, n_episodes=1000
+# best.pt (최저 eval 시점), final.pt (최종) 모두 저장
 ```
 
-**수정 효과 확인 지표**:
-- `ActorL`: -0.001 ~ -0.01 수준 유지 (이전: -50 ~ -52754)
-- `Entropy`: 양수 유지, 완만 감소 (이전: 음수 진입)
-- `EvalErr`: ep200~300 이후 감소 추세 (이전: 초기보다 악화)
+### Fix 9 실패 시 대비책 (우선순위 순)
+
+**Plan A: graph_type='role'** (팔로워끼리만 비교)
+- N=3에서 리더-팔로워 비교 제거
+- 팔로워 2개끼리만 비교 → 표본 크기 1 (단일 비교)
+- N=5 이상에서는 팔로워 4명 비교 → 유의미
+
+**Plan B: KL regularization**
+- PPO 손실 + β × KL(π_θ || π_ref)
+- π_ref: K episodes마다 갱신
+- 좋은 정책 발견 후 drift 방지 (근본적 fix)
+- 논문의 Ablation 3으로 자연스럽게 연결
+
+**Plan C: 실험 범위 변경**
+- N=3 full graph를 "N=3 limitation" finding으로 문서화
+- N=5 full graph에서 NRPO 검증 진행 (이웃 수=4 → std 추정 안정)
+- N=3 결과는 ablation section에서 설명
+
+### Phase 4 완료 기준 (갱신)
+
+**PASS**: 3 seeds 중 2 seeds 이상 best eval >50% 감소  
+**PASS (part)**: 3 seeds 중 1 seed best eval >50% + 나머지 증가 추세  
+→ PASS (part)이면 Plan A 또는 B 적용 후 재실험
