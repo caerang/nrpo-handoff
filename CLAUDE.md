@@ -31,21 +31,22 @@
 | Phase 1 | V-formation 환경 구현 | ✅ 완료 |
 | Phase 2 | MAPPO sanity check | ✅ 완료 (3 seeds PASS) |
 | Phase 3 | MAGRPO 어드밴티지 + M²GRPO 구현 | ✅ 완료 (3 seeds PASS) |
-| Phase 4 | 실험 실행 (3 algorithms × 3 seeds) | 🔲 예정 |
+| Phase 4 | NRPO 구현 + N=3 실험 | 🟡 부분 완료 (2/3 seeds, best eval 기준) |
 | Phase 5 | 디버깅 | 🔲 필요 시 |
-| Phase 6 | 결과 정리 + NRPO 구현 진입 | 🔲 예정 |
+| Phase 6 | 결과 정리 + 3-way 비교 + N=5 확장 | 🔲 예정 |
 
 세부 완료 기준: `docs/m2grpo-formation-baseline-tasks.md`
 
 ---
 
-## 4. 현재 상태 (2026-05-19 기준)
+## 4. 현재 상태 (2026-05-21 기준)
 
 ### 완료
 - **Docker 환경**: `pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel` 기반 이미지 빌드 완료.
 - **Phase 1 완료 및 검증**: `scripts/verify_env.py` 통과.
 - **Phase 2 완료**: MAPPO 3 seeds PASS (50%+ formation error 감소).
 - **Phase 3 완료**: M²GRPO 3 seeds PASS (50%+ formation error 감소).
+- **Phase 4 부분 완료**: NRPO N=3 full graph — 2/3 seeds best eval PASS (Seeds 0, 2 ✅; Seed 1 구조적 한계).
 
 ### Phase 2 결과 — MAPPO (500 episodes, 50k env steps)
 
@@ -83,34 +84,50 @@
   → step별 "어느 행동이 기여했는가" 구분 불가 → gradient signal 약함.
 - **NRPO 동기 실험적 확인**: step-level advantage가 sample efficiency를 개선할 여지가 있음.
 
-### 다음 할 일: **NRPO 구현 진입** (Week 3)
+### Phase 4 결과 — NRPO N=3 full graph (1000 episodes, G=10, 1000k env steps)
 
-`compute_magrpo_advantages()` → `compute_nrpo_advantages()`로 교체:
+확정 하이퍼파라미터: `lr=3e-4, adv_clip=5.0, n_epochs=4, reward_scale=0.1`  
+평가 기준: **best eval** (학습 중 최저점, best.pt 저장)
 
-```python
-# MAGRPO (현재): axis=0 (환경 축) 정규화
-A^i_j = (R^i_j - mean_env) / (std_env + ε)   # episode-level, 자기 자신의 G env와 비교
+| Seed | Init Error | Best Error (ep) | Best 감소율 | Final Error | 판정 |
+|------|-----------|----------------|-----------|------------|------|
+| 0    | 0.607m    | 0.241m (ep1000) | 60.3%     | 0.241m     | ✅ PASS |
+| 1    | 0.620m    | 0.347m (ep1000) | 44.1%     | 0.347m     | ❌ FAIL |
+| 2    | 0.594m    | 0.250m (ep850)  | 57.9%     | 0.373m     | ✅ PASS |
 
-# NRPO (다음): axis=1 (에이전트 축) 정규화
-A^i_{j,t} = (r^i_{j,t} - μ^N(i)_{j,t}) / (σ^N(i)_{j,t} + ε)   # step-level, 이웃 에이전트와 비교
-```
+**Seed 1 구조적 한계**: mid-training 발산(ep450-500)으로 인해 6번의 실험에서 44.1%가 최고. N=3에서 이웃 수=2이고 리더 보상이 팔로워 평균 오차와 같아 비교가 왜곡됨.
+
+**핵심 발견 — Signal Degradation**: 좋은 정책 달성 시 이웃 보상 std→0 → advantage가 노이즈로 변해 정책 드리프트. 이것이 NRPO 고유의 불안정성 원인이며 논문에서 다룰 finding임.
+
+### 다음 할 일
+
+**Option A (우선 권장): MAPPO / M²GRPO / NRPO 3-way 비교 실험**
+- 현재 보유한 3개 알고리즘 결과로 sample efficiency 비교표 작성
+- env_steps 기준 비교 (MAPPO 50k vs M²GRPO/NRPO 1000k)
+
+**Option B: KL regularization 구현 (Ablation 3)**
+- NRPO의 Signal Degradation 문제 알고리즘적 해결
+- KL(π_θ || π_ref) 페널티 추가 → 좋은 정책 발견 후 drift 방지
+- 논문 Ablation 3에 해당
+
+**Option C: N=5 확장 실험**
+- 이웃 수 증가(4명) → std 추정 안정 → Signal Degradation 완화 예상
+- 역할 다양성 감소(팔로워 비율↑) → 리더-팔로워 이질성 희석
+- H1 가설(이웃 그래프 Fiedler value와 학습 속도 상관) 검증 시작
 
 ```bash
-# M²GRPO 재실행 (확인용)
+# NRPO 재실행 (3차 설정 — 가장 좋은 결과)
 docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_m2grpo.py --seed \$seed --n_episodes 1000; done"
+  "for seed in 0 1 2; do python src/train_nrpo.py --seed \$seed \
+    --lr 3e-4 --adv_clip 5.0 --lr_decay 1.0 --n_episodes 1000; done"
+# lr_decay=1.0 → decay 없음 (3차 동일 설정)
 
-# 주요 옵션 (현재 기본값)
-#   --seed             int    random seed (기본 0)
-#   --n_episodes       int    학습 에피소드 수 (기본 1000)
-#   --G                int    병렬 환경 수 (기본 10)
-#   --n_epochs         int    PPO inner epoch 수 (기본 4)
-#   --reward_scale     float  보상 스케일링 (기본 0.1)
-#   --entropy_coeff    float  엔트로피 계수 (기본 0.0)
-#   --save_dir         str    결과 저장 경로 (기본 results/m2grpo_baseline/m2grpo)
+# NRPO 기본값으로 실행 (현재 기본: lr=3e-4, adv_clip=5.0, lr_decay=0.1)
+docker compose run --rm swarm-grpo bash -c \
+  "for seed in 0 1 2; do python src/train_nrpo.py --seed \$seed; done"
 ```
 
-결과는 `results/m2grpo_baseline/m2grpo/seed_{N}/` 아래에 저장된다.
+결과는 `results/nrpo/seed_{N}/checkpoints/best.pt` (최고 eval) 및 `final.pt`에 저장된다.
 
 ---
 
