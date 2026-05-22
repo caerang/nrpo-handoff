@@ -187,8 +187,11 @@ class VFormationEnv:
         )
         ax.add_patch(rect)
 
-        colors = ["#e74c3c", "#2980b9", "#27ae60"]
-        labels = ["Leader (0)", "Follower 1", "Follower 2"]
+        # N개 에이전트에 맞게 색상·레이블 동적 생성
+        _palette = ["#e74c3c", "#2980b9", "#27ae60", "#8e44ad", "#f39c12",
+                    "#16a085", "#d35400", "#2c3e50"]
+        colors = [_palette[i % len(_palette)] for i in range(self.n_agents)]
+        labels = ["Leader (0)"] + [f"Follower {i}" for i in range(1, self.n_agents)]
         goals = self._get_formation_goals()
 
         # 경로
