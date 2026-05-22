@@ -18,6 +18,7 @@ import argparse
 import os
 import sys
 import time
+from datetime import datetime
 
 import numpy as np
 import torch
@@ -169,21 +170,17 @@ def plot_learning_curves(
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
     fig.suptitle(f"MAPPO — seed={seed}", fontsize=12)
 
-    def smooth(x, w):
-        if len(x) < w:
-            return np.array(x)
-        return np.convolve(x, np.ones(w) / w, mode="valid")
-
-    colors = ["steelblue", "coral"]
-    data_pairs = [
-        (ep_returns, "Episode Return", "Return", colors[0]),
-        (ep_errors, "Mean Formation Error (m)", "Error (m)", colors[1]),
-    ]
-
-    for ax, (data, title, ylabel, color) in zip(axes, data_pairs):
+    for ax, (data, title, ylabel, color) in zip(axes, [
+        (ep_returns, "Episode Return",           "Return",    "steelblue"),
+        (ep_errors,  "Mean Formation Error (m)", "Error (m)", "coral"),
+    ]):
         ax.plot(data, alpha=0.3, color=color, linewidth=0.7)
-        s = smooth(data, window)
-        ax.plot(range(window - 1, len(data)), s, color=color, linewidth=2, label="smoothed")
+        if len(data) >= window:
+            s = np.convolve(data, np.ones(window) / window, mode="valid")
+            ax.plot(range(window - 1, len(data)), s,
+                    color=color, linewidth=2, label="smoothed")
+        else:
+            ax.plot(data, color=color, linewidth=2, label="raw")
         ax.set_title(title)
         ax.set_xlabel("Episode")
         ax.set_ylabel(ylabel)
@@ -203,7 +200,9 @@ def train(args) -> dict:
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
-    save_dir = os.path.join(args.save_dir, f"seed_{args.seed}")
+    run_id   = args.run_id or datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    run_dir  = os.path.join(args.save_dir, run_id)
+    save_dir = os.path.join(run_dir, f"seed_{args.seed}")
     ckpt_dir = os.path.join(save_dir, "checkpoints")
     os.makedirs(ckpt_dir, exist_ok=True)
 
@@ -343,16 +342,18 @@ def train(args) -> dict:
     passed = reduction_eval > 50.0
     print(f"  결과 (>50% 감소): {'✅ PASS' if passed else '❌ FAIL — 환경/reward 재검토 필요'}")
 
-    return {
+    result = {
         "seed":          args.seed,
-        "ep_returns":    ep_returns,
-        "ep_errors":     ep_errors,
-        "eval_log":      eval_log,
         "init_fe_eval":  init_fe_eval,
         "final_fe_eval": final_fe_eval,
         "reduction_pct": reduction_eval,
         "passed":        passed,
     }
+
+    from src.utils.experiment_log import write_experiment_log
+    write_experiment_log(run_dir, algo_name="MAPPO", args=args, result=result)
+
+    return {**result, "ep_returns": ep_returns, "ep_errors": ep_errors, "eval_log": eval_log}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -374,7 +375,11 @@ if __name__ == "__main__":
                         help="entropy 정규화 계수. 기본 0.0 (formation task는 정밀 제어가 필요, entropy 정규화 불필요)")
     parser.add_argument("--n_critic_epochs", type=int, default=30,
                         help="크리틱 전용 업데이트 epoch 수. 기본 30 (엑터 4 epochs 대비 높아 비정상 타깃 추적)")
-    parser.add_argument("--save_dir",      type=str,   default="results/m2grpo_baseline/mappo")
+    parser.add_argument("--save_dir",  type=str, default="results/mappo")
+    parser.add_argument("--run_id",   type=str, default=None,
+                        help="실험 Run ID (기본: 자동 타임스탬프). 여러 seed를 같은 run으로 묶으려면 동일한 값을 지정한다.")
+    parser.add_argument("--note",     type=str, default="",
+                        help="실험 목적 메모 (experiment.md에 기록)")
     args = parser.parse_args()
 
     train(args)

@@ -4,11 +4,21 @@ NRPO 학습 스크립트 — Phase 4.
 실행 (단일 seed):
     docker compose run --rm swarm-grpo python src/train_nrpo.py --seed 0
 
-실행 (3 seeds 순차):
+실행 (3 seeds 순차, 같은 run 폴더로 묶기):
+    RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
     docker compose run --rm swarm-grpo bash -c \\
-      "for seed in 0 1 2; do python src/train_nrpo.py --seed \\$seed; done"
+      "for seed in 0 1 2; do
+         python src/train_nrpo.py --seed \\$seed --run_id $RUN_ID \\
+           --note 'N=5 full graph, lr decay 실험';
+       done"
 
-통과 기준: 1000 episodes 내 formation error 50% 이상 감소 (deterministic eval 기준).
+결과 저장 구조:
+    {save_dir}/{run_id}/
+        seed_0/  seed_1/  seed_2/      ← 체크포인트·학습 곡선
+        experiment.md                  ← 실험 로그 (seed마다 업데이트)
+        experiment_results.json        ← 원시 결과 (마크다운 소스)
+
+통과 기준: 1000 episodes 내 formation error 50% 이상 감소 (best eval 기준).
 """
 
 from __future__ import annotations
@@ -17,6 +27,7 @@ import argparse
 import os
 import sys
 import time
+from datetime import datetime
 
 import numpy as np
 import torch
@@ -99,16 +110,17 @@ def plot_learning_curves(
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
     fig.suptitle(f"NRPO — seed={seed}", fontsize=12)
 
-    def smooth(x, w):
-        return np.convolve(x, np.ones(w) / w, mode="valid") if len(x) >= w else np.array(x)
-
     for ax, (data, title, ylabel, color) in zip(axes, [
         (ep_returns, "Episode Return",           "Return",    "steelblue"),
         (ep_errors,  "Mean Formation Error (m)", "Error (m)", "coral"),
     ]):
         ax.plot(data, alpha=0.3, color=color, linewidth=0.7)
-        s = smooth(data, window)
-        ax.plot(range(window - 1, len(data)), s, color=color, linewidth=2, label="smoothed")
+        if len(data) >= window:
+            s = np.convolve(data, np.ones(window) / window, mode="valid")
+            ax.plot(range(window - 1, len(data)), s,
+                    color=color, linewidth=2, label="smoothed")
+        else:
+            ax.plot(data, color=color, linewidth=2, label="raw")
         ax.set_title(title)
         ax.set_xlabel("Episode")
         ax.set_ylabel(ylabel)
@@ -128,7 +140,9 @@ def train(args) -> dict:
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
-    save_dir = os.path.join(args.save_dir, f"seed_{args.seed}")
+    run_id   = args.run_id or datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    run_dir  = os.path.join(args.save_dir, run_id)
+    save_dir = os.path.join(run_dir, f"seed_{args.seed}")
     ckpt_dir = os.path.join(save_dir, "checkpoints")
     os.makedirs(ckpt_dir, exist_ok=True)
 
@@ -273,6 +287,10 @@ def train(args) -> dict:
 
     init_fe_eval   = eval_log[0][1]
     final_fe_eval  = eval_log[-1][1]
+    # eval이 한 번도 실행되지 않은 경우 (n_episodes < eval_interval) best = final
+    if best_eval_fe == float("inf"):
+        best_eval_fe = final_fe_eval
+        best_eval_ep = args.n_episodes
     reduction_best  = (init_fe_eval - best_eval_fe)  / (init_fe_eval + 1e-8) * 100.0
     reduction_final = (init_fe_eval - final_fe_eval) / (init_fe_eval + 1e-8) * 100.0
 
@@ -290,16 +308,22 @@ def train(args) -> dict:
     passed = reduction_best > 50.0
     print(f"  결과 (best >50% 감소): {'✅ PASS' if passed else '❌ FAIL'}")
 
-    return {
-        "seed":           args.seed,
-        "init_fe_eval":   init_fe_eval,
-        "best_eval_fe":   best_eval_fe,
-        "best_eval_ep":   best_eval_ep,
-        "final_fe_eval":  final_fe_eval,
-        "reduction_best": reduction_best,
+    result = {
+        "seed":            args.seed,
+        "init_fe_eval":    init_fe_eval,
+        "best_eval_fe":    best_eval_fe,
+        "best_eval_ep":    best_eval_ep,
+        "final_fe_eval":   final_fe_eval,
+        "reduction_best":  reduction_best,
         "reduction_final": reduction_final,
-        "passed":         passed,
+        "passed":          passed,
     }
+
+    # 실험 로그 기록 (experiment.md / experiment_results.json)
+    from src.utils.experiment_log import write_experiment_log
+    write_experiment_log(run_dir, algo_name="NRPO", args=args, result=result)
+
+    return result
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -324,7 +348,12 @@ if __name__ == "__main__":
                         help="NRPO advantage 클리핑 범위. 0=비활성. 기본 5.0")
     parser.add_argument("--lr_decay",      type=float, default=0.1,
                         help="n_episodes//2 시점 lr 감소 비율. 1.0=비활성. 기본 0.1")
-    parser.add_argument("--save_dir",      type=str,   default="results/nrpo")
+    parser.add_argument("--save_dir",  type=str, default="results/nrpo")
+    parser.add_argument("--run_id",   type=str, default=None,
+                        help="실험 Run ID (기본: 자동 타임스탬프 YYYY-MM-DD_HH-MM-SS). "
+                             "여러 seed를 같은 run으로 묶으려면 동일한 값을 지정한다.")
+    parser.add_argument("--note",     type=str, default="",
+                        help="실험 목적 메모 (experiment.md에 기록)")
     args = parser.parse_args()
 
     train(args)
