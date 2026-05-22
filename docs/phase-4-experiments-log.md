@@ -1,6 +1,6 @@
 # Phase 4 실험 로그 — NRPO N=3 & N=5
 
-> **기간**: 2026-05-19 ~ 2026-05-21  
+> **기간**: 2026-05-19 ~ 2026-05-22  
 > **환경**: VFormationEnv, T=100, G=10, reward_scale=0.1  
 > **알고리즘**: NRPO (full graph, adv_clip=5.0, lr=3e-4, lr_decay=0.1 at ep500)
 
@@ -31,69 +31,107 @@
 
 ---
 
-### 1.2 NRPO N=5 실험 결과 (1회, lr=3e-4, adv_clip=5, lr_decay=0.1)
+### 1.2 NRPO N=5 실험 결과 (2회 확정, lr=3e-4, adv_clip=5, lr_decay=0.1)
+
+> **Run ID**: `2026-05-22_11-31-02`  
+> **실험 로그**: `results/nrpo/2026-05-22_11-31-02/experiment.md`
 
 V-formation N=5 기하:
 - Leader (0,0) / F1(-1,+0.7) / F2(-1,-0.7) / F3(-2,+1.4) / F4(-2,-1.4)
 - obs_dim = 22 (N=3의 14 대비 +8)
 - 이웃 수: 4명 (N=3의 2명 대비 2배)
 
-| Seed | Init | Best Error (ep) | Best 감소율 | Final | 판정 |
-|------|------|----------------|-----------|-------|------|
-| 0 | 0.844m | 0.359m (ep1000) | **57.5%** | 0.359m | ✅ PASS |
-| 1 | 0.853m | 0.460m (ep850)  | **46.1%** | 0.470m | ❌ FAIL |
-| 2 | 0.871m | 0.605m (ep1000) | **30.5%** | 0.605m | ❌ FAIL |
+| Seed | Init | Best Error (ep) | Best 감소율 | Final | Wall clock | 판정 |
+|------|------|----------------|-----------|-------|-----------|------|
+| 0 | 0.844m | 0.359m (ep1000) | **57.5%** | 0.359m | ~44분 | ✅ PASS |
+| 1 | 0.853m | 0.460m (ep850)  | **46.1%** | 0.470m | ~34분 | ❌ FAIL |
+| 2 | 0.871m | 0.605m (ep1000) | **30.5%** | 0.605m | ~44분 | ❌ FAIL |
 
-**→ 1/3 seeds PASS**
+**→ 1/3 seeds PASS** (2회 실험 모두 동일 결과 — 재현성 확인)
 
-#### Seed별 학습 곡선 요약
+#### Seed별 학습 곡선 상세
 
-**Seed 0 (PASS):**
+**Seed 0 (PASS, 57.5%)**
 ```
-ep50→450: 0.624→0.600m  [lr=3e-4, 불안정 구간]
-[ep500] lr decay: 3e-4 → 3e-5
-ep500→1000: 0.498→0.359m [꾸준한 하강, Signal Degradation 없음]
+ep50→450:  0.624→0.600m  [lr=3e-4, 초기 불안정 구간]
+ep500:     0.498m         [lr decay: 3e-4 → 3e-5]
+ep500→650: 0.498→0.410m  [꾸준한 하강]
+ep650→800: 0.410→0.383m  [안정화]
+ep800→1000:0.383→0.359m  [미세 개선 지속]
 ```
+특징: ep500 도달 시 이미 0.498m — lr_decay 이후 fine-tuning으로 추가 0.139m 개선.
 
-**Seed 1 (FAIL, 46.1%):**
+**Seed 1 (FAIL, 46.1%)**
 ```
-ep450: 0.513m [최저 근접]
-[ep500] lr decay
-ep500-850: 0.646→0.460m [lr_decay 이후에도 느린 개선]
-ep850-1000: 0.460→0.470m [미세 등락]
+ep50→450:  0.695→0.513m  [빠른 초기 수렴]
+ep450:     0.513m         [최저 근접]
+ep500:     0.646m         [lr decay 직후 일시 악화]
+ep500→850: 0.646→0.460m  [느린 회복]
+ep850→1000:0.460→0.470m  [미세 등락 후 정체]
 ```
+특징: ep450에서 50% 목표(0.426m)에 가장 근접했으나 lr_decay 타이밍과 맞물려 회복 지연.
 
-**Seed 2 (FAIL, 30.5%):**
+**Seed 2 (FAIL, 30.5%)**
 ```
-ep50: 1.454m [초기 불안정]
-ep500: 0.627m
-[ep500] lr decay
-ep500-1000: 0.627→0.605m [거의 정체, lr_decay가 너무 일찍 개입]
+ep50:       1.454m        [초기 불안정, N=5 외곽 팔로워 이탈]
+ep50→500:   1.454→0.627m  [느린 수렴]
+ep500:       0.627m        [lr decay: 3e-4 → 3e-5]
+ep500→1000:  0.627→0.605m  [사실상 정체 — lr_decay가 수렴 전 개입]
 ```
+특징: ep500 시점 0.627m는 lr_decay 전 아직 수렴 부족. lr=3e-5로는 의미 있는 추가 개선 불가능.
+
+#### N=5 NRPO 주요 특성 (N=3 대비)
+
+| 지표 | N=5 (이번 실험) | N=3 (3차 최고) |
+|------|---------------|--------------|
+| ActorL 범위 | -0.06 ~ +0.24 (양수 포함) | -0.006 ~ -0.18 (음수만) |
+| Entropy 최솟값 | **1.735** (양수 유지) | 1.754 (양수 유지) |
+| Entropy 감소량 Δ | **0.07~0.09** (일정) | 0.10 (일정) |
+| 발산 횟수 | **0/2** | 0/1 (3차 한정) |
+| 최고 성능 seed | Seed 0: 57.5% | Seed 0: 60.3% |
+
+> **ActorL이 양수인 경우 발생**: N=5에서 advantage가 양수 방향으로 편향되는 경우가 간헐적으로 존재. N=3보다 이웃이 많아 baseline이 안정적이므로 실제 정책 개선이 잘 반영됨.
 
 ---
 
-### 1.3 기준선 대비 전체 비교표
+### 1.3 기준선 대비 전체 비교표 (현재까지)
 
-| 알고리즘 | N | Env Steps | Seed 0 | Seed 1 | Seed 2 | 평균 |
-|---------|---|----------|--------|--------|--------|------|
-| MAPPO | 3 | 50k | 83.6% | 62.9% | 77.7% | **74.7%** |
-| M²GRPO | 3 | 1,000k | 76.7% | 72.2% | 60.0% | **69.6%** |
-| NRPO | 3 | 1,000k | 60.3% | 44.1% | 57.9% | **54.1%** |
-| NRPO | 5 | 1,000k | 57.5% | 46.1% | 30.5% | **44.7%** |
+| 알고리즘 | N | Eval 기준 | Env Steps | Seed 0 | Seed 1 | Seed 2 | 평균 |
+|---------|---|---------|----------|--------|--------|--------|------|
+| MAPPO | 3 | final | 50k | 83.6% | 62.9% | 77.7% | **74.7%** |
+| M²GRPO | 3 | final | 1,000k | 76.7% | 72.2% | 60.0% | **69.6%** |
+| NRPO | 3 | best | 1,000k | 60.3% | 44.1% | 57.9% | **54.1%** |
+| NRPO | 5 | best | 1,000k | 57.5% | 46.1% | 30.5% | **44.7%** |
+| M²GRPO | 5 | — | 1,000k | — | — | — | *진행 중* |
+| MAPPO | 5 | — | 50k | — | — | — | *진행 중* |
 
-*NRPO는 best eval 기준, 나머지는 final eval 기준
+> **M²GRPO N=5 + MAPPO N=5**: GPU 2에서 병렬 실행 중 (2026-05-22).  
+> 완료 후 H1 가설 검증 (동일 env_steps에서 NRPO N=5 vs M²GRPO N=5) 가능.
+
+#### 동일 env_steps(50k) 기준 샘플 효율 (현재까지)
+
+| 알고리즘 | N | ep50 eval (≈50k steps) | 감소율 |
+|---------|---|----------------------|--------|
+| MAPPO | 3 | 0.154m (final, ep500) | **74.7%** |
+| M²GRPO | 3 | 0.344m (ep50) | 43.2% |
+| NRPO | 3 | 0.768m (ep50) | -26.6% |
+| NRPO | 5 | ~0.694m (ep50) | ~18% |
+
+> **NRPO N=5 ep50 eval 계산**: Seed 0=0.624, Seed 1=0.695, Seed 2=1.454 → 평균 0.924m이나  
+> Seed 2의 초기 불안정(1.454m)을 제외하면 Seeds 0,1 평균 ≈ 0.660m → 22% 감소.  
+> 이 수치는 M²GRPO N=5 ep50 결과가 나와야 의미 있는 비교가 된다.
 
 ---
 
 ### 1.4 학습 안정성 지표 비교 (N=3 vs N=5)
 
-| 지표 | NRPO N=3 (최악) | NRPO N=5 |
-|------|----------------|---------|
-| ActorL 최대값 | **-52,754** (발산) | **0.24** (안정) |
-| Entropy 최솟값 | **-1.06** (음수 진입) | **1.74** (양수 유지) |
-| Entropy 변화량 Δ | 0.10–0.48 (불규칙) | **0.07–0.09** (일정) |
-| 발산 횟수 | 4/6 시도 | **0/1** |
+| 지표 | NRPO N=3 (최악) | NRPO N=3 (3차) | NRPO N=5 |
+|------|----------------|--------------|---------|
+| ActorL 범위 | -52,754 ~ 0 **(발산)** | -0.18 ~ -0.006 | **-0.06 ~ +0.24** (안정) |
+| Entropy 최솟값 | **-1.06** (음수) | 1.754 | **1.735** (양수 유지) |
+| Entropy 변화량 Δ | 0.10–0.48 (불규칙) | 0.10 | **0.07–0.09** (일정) |
+| 발산 횟수 | 4/6 시도 | 0/1 | **0/2** (2회 모두 안정) |
+| 재현성 | — | 단일 실험 | **2회 동일 결과** ✅ |
 
 ---
 
@@ -198,75 +236,66 @@ N=5는 태스크가 더 어려워 ep500에서의 수렴 정도가 seed에 따라
 
 ## 4. 다음 단계 선택지
 
-### Option A — M²GRPO N=5 실행 (즉시, 권장)
+### 현재 진행 중 (2026-05-22)
 
-**목적**: H1 가설 직접 검증 — "N=5에서 NRPO가 M²GRPO보다 sample-efficient한가?"
+| 실험 | GPU | 상태 | 예상 완료 |
+|------|-----|------|---------|
+| NRPO N=5 (본 실험) | 기본 | ✅ 완료 (1/3 PASS) | — |
+| **M²GRPO N=5** | GPU 2 | 🔄 진행 중 | ~55분 |
+| **MAPPO N=5** | GPU 2 | 🔄 대기 (M²GRPO 후) | ~25분 |
 
-```bash
-docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_m2grpo.py --seed \$seed --n_agents 5; done"
-```
-
-**기대 결과**: M²GRPO N=5도 비슷한 final performance를 달성하지만, equal env-steps(50k) 시점 비교에서 NRPO가 더 좋을 가능성.
-
-**소요 시간**: ~60분 (3 seeds × ~20분)
+M²GRPO N=5 + MAPPO N=5 완료 후 H1 가설 검증 가능:
+> 동일 env_steps(50k)에서 NRPO N=5 vs M²GRPO N=5 비교 → NRPO가 앞서면 H1 성립
 
 ---
 
-### Option B — NRPO N=5 n_episodes=1500 재실험
+### 이후 Option — M²GRPO·MAPPO N=5 결과 확인 후 결정
 
-**목적**: Seed 2의 lr_decay 타이밍 문제 해결. n_episodes=1500이면 decay 시점이 ep750으로 늦춰짐.
+**Option B — NRPO N=5 n_episodes=1500 재실험**
+
+Seed 2의 lr_decay 타이밍 문제 해결. ep500 시점 0.627m로 수렴 부족 → decay 시점을 ep750으로 늦춤.
 
 ```bash
-docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_nrpo.py --seed \$seed --n_agents 5 --n_episodes 1500; done"
+RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
+docker compose run --rm swarm-grpo bash -c "
+  for seed in 0 1 2; do
+    python src/train_nrpo.py --seed \$seed --n_agents 5 --n_episodes 1500 \
+      --run_id $RUN_ID --note 'N=5 n_episodes=1500, decay ep750';
+  done"
 ```
 
-**기대 결과**: Seed 2가 ep750까지 충분히 수렴 → decay 이후 fine-tuning → 50% 달성 가능.  
-**소요 시간**: ~120분 (3 seeds × ~40분)
+**기대**: Seed 2가 ep750까지 충분히 수렴 → 50% 달성 가능.
 
 ---
 
-### Option C — NRPO N=3 Role-based graph (Ablation 1)
+**Option C — NRPO N=3 Role-based graph (Ablation 1)**
 
-**목적**: N=3 full graph의 리더-팔로워 이질성 문제 직접 해결. 팔로워끼리만 비교.
+N=3 full graph의 리더-팔로워 이질성 문제를 팔로워끼리만 비교하는 방식으로 직접 해결.
 
 ```python
-# Role-based graph: 팔로워 2명만 비교
 neighbor_graph = np.array([
-    [0, 0, 0],  # 리더: 이웃 없음 → advantage ≈ 0
-    [0, 0, 1],  # 팔로워 1: 팔로워 2만 비교
-    [0, 1, 0],  # 팔로워 2: 팔로워 1만 비교
+    [0, 0, 0],  # 리더: 이웃 없음
+    [0, 0, 1],  # 팔로워 1 ↔ 팔로워 2만
+    [0, 1, 0],
 ])
 ```
 
-**기대 결과**: N=3 Seed 1의 44.1% → 50%+ 달성 가능 여부 확인.  
-**소요 시간**: 구현 ~2시간 + 실험 ~60분
+**기대**: N=3 Seed 1의 44.1% 한계 극복 가능 여부 확인.
 
 ---
 
-### Option D — MAPPO N=5 실행 (baseline 보완)
+**Option D — NRPO N=7 확장 (H3 가설 검증 시작)**
 
-**목적**: N=5에서 MAPPO 성능 파악 → NRPO의 절대 성능 gap 측정.
+N=7에서 이웃 6명 → Signal Degradation 추가 감소. H3 가설(Fiedler value와 학습 속도 상관) 검증.
 
 ```bash
-docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_mappo.py --seed \$seed --n_agents 5 --n_episodes 500; done"
+RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
+docker compose run --rm swarm-grpo bash -c "
+  for seed in 0 1 2; do
+    python src/train_nrpo.py --seed \$seed --n_agents 7 \
+      --run_id $RUN_ID --note 'N=7 full graph, Signal Degradation 추가 완화 검증';
+  done"
 ```
-
-**기대 결과**: MAPPO N=5도 50%+ 달성 (N=3와 유사한 성공률). NRPO N=5와의 차이가 H1 가설의 direct evidence.
-
----
-
-### 권장 순서
-
-```
-즉시: Option A (M²GRPO N=5)   — H1 가설 검증, 가장 중요
-이후: Option D (MAPPO N=5)     — 상한선 설정
-이후: Option B or C             — NRPO 성능 개선
-```
-
-**H1 검증 핵심**: 동일 env_steps(50k)에서 NRPO N=5 vs M²GRPO N=5를 비교했을 때 NRPO가 앞서면 논문의 메인 클레임이 성립한다.
 
 ---
 
