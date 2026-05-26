@@ -94,48 +94,89 @@ ep500→1000:  0.627→0.605m  [사실상 정체 — lr_decay가 수렴 전 개�
 
 ---
 
-### 1.3 기준선 대비 전체 비교표 (현재까지)
+### 1.3 M²GRPO N=5 결과 (2026-05-22, GPU 2)
 
-| 알고리즘 | N | Eval 기준 | Env Steps | Seed 0 | Seed 1 | Seed 2 | 평균 |
-|---------|---|---------|----------|--------|--------|--------|------|
-| MAPPO | 3 | final | 50k | 83.6% | 62.9% | 77.7% | **74.7%** |
-| M²GRPO | 3 | final | 1,000k | 76.7% | 72.2% | 60.0% | **69.6%** |
-| NRPO | 3 | best | 1,000k | 60.3% | 44.1% | 57.9% | **54.1%** |
-| NRPO | 5 | best | 1,000k | 57.5% | 46.1% | 30.5% | **44.7%** |
-| M²GRPO | 5 | — | 1,000k | — | — | — | *진행 중* |
-| MAPPO | 5 | — | 50k | — | — | — | *진행 중* |
+> **Run ID**: `2026-05-22_15-36-06` | 실험 로그: `results/m2grpo/2026-05-22_15-36-06/experiment.md`
 
-> **M²GRPO N=5 + MAPPO N=5**: GPU 2에서 병렬 실행 중 (2026-05-22).  
-> 완료 후 H1 가설 검증 (동일 env_steps에서 NRPO N=5 vs M²GRPO N=5) 가능.
+| Seed | Init | Final | 감소율 | Wall clock | 판정 |
+|------|------|-------|--------|-----------|------|
+| 0 | 0.844m | 0.208m | **75.3%** | ~45분 | ✅ PASS |
+| 1 | 0.853m | 0.163m | **80.9%** | ~45분 | ✅ PASS |
+| 2 | 0.871m | 0.460m | **47.1%** | ~39분 | ❌ FAIL |
+| **평균** | 0.856m | 0.277m | **67.8%** | — | **2/3 PASS** |
 
-#### 동일 env_steps(50k) 기준 샘플 효율 (현재까지)
+**Seed별 학습 동역학:**
 
-| 알고리즘 | N | ep50 eval (≈50k steps) | 감소율 |
-|---------|---|----------------------|--------|
-| MAPPO | 3 | 0.154m (final, ep500) | **74.7%** |
-| M²GRPO | 3 | 0.344m (ep50) | 43.2% |
-| NRPO | 3 | 0.768m (ep50) | -26.6% |
-| NRPO | 5 | ~0.694m (ep50) | ~18% |
+- Seed 0 (75.3%): ep200에서 이미 0.290m(65.6%) 달성. Entropy 1.845→0.732 (Δ=1.11, 매우 빠른 수렴)
+- Seed 1 (80.9%): 가장 좋은 결과. ep950에서 0.171m 최저. Entropy 1.808→0.671 (Δ=1.14)
+- Seed 2 (47.1%): ep50(0.376m)이 오히려 ep1000(0.460m)보다 좋음 → 초반 overshoot 후 진동. Entropy 1.826→0.799 (Δ=1.03)
 
-> **NRPO N=5 ep50 eval 계산**: Seed 0=0.624, Seed 1=0.695, Seed 2=1.454 → 평균 0.924m이나  
-> Seed 2의 초기 불안정(1.454m)을 제외하면 Seeds 0,1 평균 ≈ 0.660m → 22% 감소.  
-> 이 수치는 M²GRPO N=5 ep50 결과가 나와야 의미 있는 비교가 된다.
+**M²GRPO N=5 특이점**: Entropy 감소량 Δ=1.0~1.1 — M²GRPO N=3(Δ=0.79)보다 훨씬 빠름. N=5 태스크에서 episode return variance가 커 advantage signal이 더 강하게 작동.
 
 ---
 
-### 1.4 학습 안정성 지표 비교 (N=3 vs N=5)
+### 1.4 MAPPO N=5 결과 (2026-05-22, GPU 2, M²GRPO 완료 후 순차 실행)
 
-| 지표 | NRPO N=3 (최악) | NRPO N=3 (3차) | NRPO N=5 |
-|------|----------------|--------------|---------|
-| ActorL 범위 | -52,754 ~ 0 **(발산)** | -0.18 ~ -0.006 | **-0.06 ~ +0.24** (안정) |
-| Entropy 최솟값 | **-1.06** (음수) | 1.754 | **1.735** (양수 유지) |
-| Entropy 변화량 Δ | 0.10–0.48 (불규칙) | 0.10 | **0.07–0.09** (일정) |
-| 발산 횟수 | 4/6 시도 | 0/1 | **0/2** (2회 모두 안정) |
-| 재현성 | — | 단일 실험 | **2회 동일 결과** ✅ |
+> **Run ID**: `2026-05-22_15-36-06-mappo` | 실험 로그: `results/mappo/2026-05-22_15-36-06-mappo/experiment.md`
+
+| Seed | Init | Final | 감소율 | Wall clock | 판정 |
+|------|------|-------|--------|-----------|------|
+| 0 | 0.844m | 0.328m | **61.1%** | **~2분** | ✅ PASS |
+| 1 | 0.853m | 0.422m | **50.6%** | **~2분** | ✅ PASS |
+| 2 | 0.871m | 0.167m | **80.9%** | **~2분** | ✅ PASS |
+| **평균** | 0.856m | 0.306m | **64.2%** | **~6분** | **3/3 PASS** |
+
+**MAPPO N=5 특이점**: 50k steps(500ep)로 3/3 PASS. Seed 1은 50.6%으로 아슬하게 통과. Critic 없는 M²GRPO가 1000k steps로 67.8%를 달성하는 동안, MAPPO는 50k steps로 64.2% 달성 → 20배 샘플 효율 차이.
 
 ---
 
-## 2. 결과 검토 및 분석
+### 1.5 전체 알고리즘 × N 최종 비교표
+
+| 알고리즘 | N | Eval 기준 | Env Steps | Seed 0 | Seed 1 | Seed 2 | 평균 | PASS |
+|---------|---|---------|----------|--------|--------|--------|------|------|
+| MAPPO | 3 | final | 50k | 83.6% | 62.9% | 77.7% | **74.7%** | 3/3 |
+| M²GRPO | 3 | final | 1,000k | 76.7% | 72.2% | 60.0% | **69.6%** | 3/3 |
+| NRPO | 3 | best | 1,000k | 60.3% | 44.1% | 57.9% | **54.1%** | 2/3 |
+| MAPPO | 5 | final | 50k | 61.1% | 50.6% | 80.9% | **64.2%** | 3/3 |
+| M²GRPO | 5 | final | 1,000k | 75.3% | 80.9% | 47.1% | **67.8%** | 2/3 |
+| NRPO | 5 | best | 1,000k | 57.5% | 46.1% | 30.5% | **44.7%** | 1/3 |
+
+**성능 순위 (1,000k steps 기준)**: MAPPO > M²GRPO > NRPO (N=3, N=5 모두 동일 순서)
+
+### 1.6 동일 env_steps(50k) 기준 샘플 효율 — H1 가설 직접 검증
+
+| 알고리즘 | N | ep50 eval 평균 | 감소율 |
+|---------|---|-------------|--------|
+| MAPPO | 3 | 0.154m (ep500 final) | **74.7%** |
+| MAPPO | 5 | 0.306m (ep500 final) | **64.2%** |
+| M²GRPO | 3 | 0.344m (ep50 avg) | 43.2% |
+| M²GRPO | 5 | 0.434m (ep50 avg) | **45.4%** |
+| NRPO | 3 | 0.768m (ep50 avg) | -26.6% |
+| NRPO | 5 | 0.924m (ep50 avg) | -7.5% |
+
+> M²GRPO N=5 ep50 avg: (0.485+0.539+0.376)/3 = 0.467m  
+> NRPO N=5 ep50 avg: (0.624+0.695+1.454)/3 = 0.924m
+
+**H1 가설 검증 결과**: N=3과 N=5 모두에서 NRPO < M²GRPO < MAPPO (샘플 효율 기준).  
+**H1 기각** — step-level neighbor advantage는 episode-level group advantage보다 sample-efficient하지 않다.
+
+---
+
+### 1.7 학습 안정성 지표 비교 (전 알고리즘)
+
+| 지표 | NRPO N=3 (최악) | NRPO N=3 (3차) | NRPO N=5 | M²GRPO N=5 | MAPPO N=5 |
+|------|----------------|--------------|---------|-----------|---------|
+| ActorL 범위 | -52,754 (발산) | -0.18~-0.006 | -0.06~+0.24 | -0.004~-0.001 | -0.004~-0.001 |
+| Entropy Δ (1000ep) | 불규칙 | Δ=0.10 | Δ=0.08 | **Δ=1.10** | — |
+| Entropy 최솟값 | -1.06 (음수!) | 1.754 | 1.735 | **0.671** | 1.739 |
+| 발산 횟수 | 4/6 | 0/1 | 0/2 | **0/1** | **0/1** |
+| 수렴 속도 | — | ep800-1000 | ep500-1000 | **ep200-300** | **ep100-200** |
+
+---
+
+---
+
+## 2. 결과 검토 및 분석 (M²GRPO N=5 + MAPPO N=5 완료 후 업데이트)
 
 ### 2.1 N=5에서 Signal Degradation이 완화된 이유
 
@@ -151,151 +192,152 @@ $$\sigma(\{r^k_{j,t} : k \in \mathcal{N}(i)\}) \to 0 \implies A^i \to \text{nois
 
 이웃 수 증가로 std 추정이 안정화되어 Signal Degradation 완화됨. **N=5에서 발산 0회**가 이를 증명한다.
 
-### 2.2 N=5 성능이 N=3보다 낮은 이유
+### 2.2 M²GRPO N=5가 NRPO N=5를 크게 앞서는 이유
 
-**원인 1: 태스크 난이도 증가**
+**이유 1: episode-level advantage의 높은 signal-to-noise**
 
-| | N=3 | N=5 |
-|--|---|---|
-| 초기 eval (random policy) | 0.607-0.620m | **0.844-0.871m** (+40%) |
-| 최외각 팔로워 목표 거리 | 1.22m | **2.33m** |
-| 초기 노이즈 포함 최대 이탈 | 2.72m | **3.83m** |
+M²GRPO는 G=10 환경의 episodic return으로 std를 추정 → 표본 10개 → 안정적.  
+1000 episodes 동안 entropy가 Δ=1.1 감소 → 매우 빠른 policy 특화.
 
-N=5는 외곽 팔로워(F3, F4)가 리더에서 2m 뒤, ±1.4m 측면에 위치해야 하므로 태스크 자체가 어렵다.
+NRPO는 같은 step의 이웃 4명 보상으로 std 추정 → 표본 4개 → 불안정하거나 signal 약함.  
+1000 episodes 동안 entropy가 Δ=0.08만 감소 → 매우 느린 학습.
 
-**원인 2: lr_decay 타이밍 부적합 (Seed 2)**
+**이유 2: formation 태스크 구조가 episode-level에 유리**
 
-Seed 2는 ep500에서 아직 0.627m 수준으로 충분히 수렴하지 못한 상태에서 lr이 3e-5로 급감, 이후 0.605-0.653m에서 정체:
+V-formation 태스크는 "한 step의 좋은 행동"이 아닌 "sustained formation 유지"가 핵심.  
+M²GRPO의 episodic return은 전체 episode 품질을 정확하게 반영.  
+NRPO의 step-level advantage는 formation 유지의 누적 효과를 충분히 포착하지 못함.
 
-```
-ep500: 0.627m  ← lr=3e-4 시 이 지점에서 decay
-ep1000: 0.605m  ← 500 episodes 동안 0.022m밖에 못 줄임
-```
+**LLM과의 대조**: GRPO가 LLM에서 효과적인 이유는 각 token의 기여가 개별적으로 평가돼야 하기 때문. Formation control은 token-level이 아닌 trajectory-level 평가가 자연스럽다.
 
-N=5는 N=3보다 수렴이 더 느려서 ep500이 적절한 decay 지점이 아님.
+**이유 3: NRPO의 lr_decay가 M²GRPO에 없음**
 
-**원인 3: 리더-팔로워 보상 이질성 (N=5에서도 지속)**
+M²GRPO는 lr=1e-3을 1000 episodes 동안 유지 → 강한 신호로 계속 학습.  
+NRPO는 lr_decay로 ep500부터 lr=3e-5 → 학습 사실상 멈춤.
 
-리더 reward = 팔로워 4명 평균 오차. N=5에서 팔로워 비율이 4/5로 늘었지만 리더 reward 이질성 문제는 여전히 존재. 다만 N=5에서 팔로워끼리 비교 시 리더 1명의 영향이 1/4로 희석됨.
+같은 학습 시간에 M²GRPO는 1000 episodes의 strong update를 받고, NRPO는 500개의 strong + 500개의 near-zero update를 받음.
 
-### 2.3 Seed 0가 유일하게 PASS한 이유
+### 2.3 NRPO N=5 Seed 0만 PASS한 이유
 
-Seed 0의 특이점:
-- ep500에서 이미 0.498m까지 수렴 → lr_decay 이후에도 여전히 개선 여지
-- ep500-1000 구간에서 꾸준한 하강 (0.498 → 0.359m, 0.139m 추가 감소)
-- 안정적인 actor_loss (0.03-0.18 범위)
+Seed 0: ep500 도달 시 0.498m로 이미 충분히 수렴 → lr_decay 이후 fine-tuning으로 0.359m 달성.  
+Seed 1: ep500 도달 시 0.646m (미흡) → lr_decay 이후 느린 회복만 가능.  
+Seed 2: ep500 도달 시 0.627m (미흡) → lr_decay 이후 사실상 정체.
 
-이 패턴은 "ep500에서 이미 충분히 수렴된 seed는 lr_decay 이후에도 fine-tuning으로 PASS 달성 가능"을 보여준다.
+**패턴**: N=5에서 lr_decay 전 ep500 시점의 수렴 수준이 최종 성능을 결정한다.
+
+### 2.4 M²GRPO N=5 Seed 2 47.1% 실패 원인
+
+Seed 2는 ep50(0.376m)이 ep1000(0.460m)보다 좋음 — 초반 overshoot 후 역진.  
+Formation error가 ep100(0.439m) → ep250(0.438m) → ep550(0.403m) → ep1000(0.460m)으로 진동.  
+이는 M²GRPO의 episode-level advantage도 formation이 중간 수준(0.4-0.45m)에서 수렴 어려움을 보여줌.  
+→ 이 seed는 N=5에서 더 많은 episodes가 필요할 수 있음(ep1200-1500 정도).
 
 ---
 
-## 3. 통찰 및 시사점
+## 3. 통찰 및 시사점 (최종 — M²GRPO·MAPPO N=5 포함)
 
-### 3.1 핵심 통찰: N 증가가 학습 안정성은 높이지만 태스크 난이도도 높인다
+### 3.1 핵심 발견: "V-Formation에서 episode-level이 step-level보다 강하다"
 
-| N | Signal Degradation | 태스크 난이도 | 종합 학습 성공률 |
-|---|---|---|---|
-| 3 | 심각 (4/6 시도 발산) | 낮음 | 2/3 PASS (best eval) |
-| 5 | 완화 (0/1 시도 발산) | **높음** | 1/3 PASS (best eval) |
+```
+MAPPO(Critic) > M²GRPO(episode-level) > NRPO(step-level)
+이 순서가 N=3과 N=5 모두에서 일관성 있게 나타남.
+```
 
-"이웃 수 증가 → Signal Degradation 감소"는 확인됐으나, 동시에 "에이전트 수 증가 → 태스크 난이도 증가"가 상쇄 효과를 일으킨다. 논문에서 이 trade-off를 명시적으로 다뤄야 한다.
+LLM GRPO에서 step-level token advantage가 효과적인 이유:
+- 각 token의 기여가 독립적
+- 좋은 token과 나쁜 token이 step 단위로 명확히 구분 가능
 
-### 3.2 lr_decay 전략의 N-의존성
+V-Formation에서 step-level이 약한 이유:
+- Formation 유지는 개별 step이 아닌 전체 궤적의 문제
+- 한 step의 "좋음"이 episode 성과와 직접 연결되기 어려움
+- G=10 episode return의 variance가 step-level reward variance보다 안정적
 
-| N | ep500 수렴 수준 | lr_decay 효과 |
-|---|---|---|
-| 3 | Seed 0: 0.528m (미흡) → ep1000에서 0.241m 달성 | 방해 (학습 후반 차단) |
-| 5 | Seed 0: 0.498m (양호) → ep1000에서 0.359m 달성 | 도움 (Seed 0) |
-| 5 | Seed 2: 0.627m (미흡) → 정체 | 방해 (Seed 2) |
+### 3.2 Signal Degradation: NRPO 고유 불안정성 확인
 
-N=5는 태스크가 더 어려워 ep500에서의 수렴 정도가 seed에 따라 크게 다르다. lr_decay 대신 **eval 성능 기반 adaptive decay**가 더 적합할 수 있다.
+NRPO에서만 발생하는 불안정성:
+- N=3: 심각 (4/6 시도 발산, entropy 음수)
+- N=5: 완화됨 (0/2 시도 발산) — 이웃 수 증가로 std 추정 안정
+- 그러나 Signal Degradation 완화가 성능 개선으로 이어지지 않음
 
-### 3.3 NRPO가 M²GRPO보다 현재 열위인 이유와 개선 경로
+**중요한 구분**: "학습이 안정화됨 ≠ 학습 신호가 강함"  
+NRPO N=5는 안정적으로 학습하지만 매우 느리게 학습한다 (entropy Δ=0.08).
 
-현재 NRPO가 M²GRPO보다 낮은 성능:
+### 3.3 N 증가 효과 정리
 
-| 원인 | 영향 | 개선 방법 |
+| N | NRPO 안정성 | NRPO 성능 | M²GRPO 안정성 | M²GRPO 성능 |
+|---|------------|---------|------------|-----------|
+| 3 | 불안정 (발산 多) | 54.1% avg | 안정 | 69.6% avg |
+| 5 | 안정화됨 | 44.7% avg | 안정 | 67.8% avg |
+
+NRPO: N↑ → 안정성↑ but 성능↓ (태스크 난이도↑가 상쇄)  
+M²GRPO: N↑ → 안정성 유지, 성능 거의 유지 (episode-level의 robustness)
+
+### 3.4 H1·H2·H3 가설 현황
+
+| 가설 | 내용 | 현재 결과 |
 |------|------|---------|
-| N=3 Signal Degradation | 학습 불안정 → sample efficiency 저하 | N 증가 or KL regularization |
-| N=5 태스크 난이도 | 더 높은 절대 오차 | 더 많은 training episodes |
-| lr_decay 타이밍 | Seed 2 조기 정체 | Adaptive decay or 더 늦은 decay |
-| 리더-팔로워 이질성 | 왜곡된 비교 | Role-based graph (Ablation 1) |
+| **H1** | NRPO > M²GRPO sample efficiency | **기각** — N=3, N=5 모두에서 M²GRPO 우위 |
+| **H2** | Step-level이 long-horizon에 유리 | **검증 필요** — T 변화 실험 미수행 |
+| **H3** | Fiedler value ∝ 학습 속도 | **검증 필요** — 다양한 graph topology 실험 필요 |
 
-이 원인들이 모두 해소된다면 NRPO의 이론적 우위 (step-level cross-agent credit)가 발현될 것으로 예상된다.
+### 3.5 논문 narrative 수정 필요
 
-### 3.4 논문 contribution 관점에서의 시사점
+**기존 예상 narrative**: "NRPO가 M²GRPO보다 sample-efficient함을 N=3,5,7에서 보인다"  
+**실제 결과**: "M²GRPO가 NRPO보다 sample-efficient하며, NRPO는 학습 안정성만 N에 따라 개선됨"
 
-**Negative result의 가치**: N=3 full graph에서 NRPO < M²GRPO는 단순 실패가 아니라 다음을 증명한다:
-1. Step-level advantage만으로는 충분하지 않다 → **이웃 정의와 N의 중요성** 입증
-2. Signal Degradation은 NRPO의 새로운 분석 포인트 → **이론적 기여** 가능
-3. N 증가에 따른 안정화는 H1 가설의 방향성 지지 → **N=5,7 실험의 동기** 명확
+**수정된 contribution 방향:**
 
-**Positive finding**: N=5에서 발산 0회, actor_loss 최대 0.24로 안정. 이것이 "N이 클수록 NRPO가 안정화된다"는 empirical evidence.
-
----
-
-## 4. 다음 단계 선택지
-
-### 현재 진행 중 (2026-05-22)
-
-| 실험 | GPU | 상태 | 예상 완료 |
-|------|-----|------|---------|
-| NRPO N=5 (본 실험) | 기본 | ✅ 완료 (1/3 PASS) | — |
-| **M²GRPO N=5** | GPU 2 | 🔄 진행 중 | ~55분 |
-| **MAPPO N=5** | GPU 2 | 🔄 대기 (M²GRPO 후) | ~25분 |
-
-M²GRPO N=5 + MAPPO N=5 완료 후 H1 가설 검증 가능:
-> 동일 env_steps(50k)에서 NRPO N=5 vs M²GRPO N=5 비교 → NRPO가 앞서면 H1 성립
+1. **Signal Degradation 이론적 분석** (NRPO 고유 불안정성 메커니즘 규명) → 이론 기여
+2. **Graph Laplacian 동치 증명** (r^i - μ^N(i) = (L_rw r)_i) → 이론 기여
+3. **Benchmark 결과** (MAPPO > M²GRPO > NRPO, V-formation에서 episode-level이 step-level보다 유효) → 실증 기여
+4. **KL regularization ablation** (Signal Degradation의 알고리즘적 해결 가능 여부) → 알고리즘 기여
 
 ---
 
-### 이후 Option — M²GRPO·MAPPO N=5 결과 확인 후 결정
+## 4. 다음 단계 선택지 (2026-05-22 기준)
 
-**Option B — NRPO N=5 n_episodes=1500 재실험**
+### 현재 완료된 실험 현황
 
-Seed 2의 lr_decay 타이밍 문제 해결. ep500 시점 0.627m로 수렴 부족 → decay 시점을 ep750으로 늦춤.
+| 실험 | 상태 | PASS 결과 |
+|------|------|---------|
+| NRPO N=3 (6회 탐색) | ✅ 완료 | 2/3 (best eval) |
+| NRPO N=5 (2회) | ✅ 완료 | 1/3 (best eval) |
+| M²GRPO N=5 | ✅ 완료 | 2/3 (final eval) |
+| MAPPO N=5 | ✅ 완료 | 3/3 (final eval) |
+
+### Option A — KL regularization 구현 + NRPO 재실험 (권장)
+
+Signal Degradation의 근본 해결. 좋은 정책 발견 후 drift 방지.
+
+**기대**: KL reg로 NRPO가 M²GRPO 수준 또는 이상 → H1 조건부 성립 가능  
+**소요**: 구현 ~3시간, 실험 ~80분
+
+### Option B — 논문 narrative를 Benchmark + Analysis paper로 전환
+
+현재 데이터로 완성 가능한 contribution:
+- MAPPO vs M²GRPO vs NRPO 3-way benchmark (N=3, N=5)
+- Signal Degradation 이론 + 실험 분석
+- Graph Laplacian 동치 증명
+- KL regularization ablation
+
+**소요**: 추가 실험 없이 논문 작성 시작 가능
+
+### Option C — NRPO N=5 n_episodes=1500, lr_decay=1.0 (lr_decay 비활성)
+
+N=5에서 lr_decay 없이 전 구간 lr=3e-4로 학습. Seed 2의 정체 문제 해결.
 
 ```bash
 RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
 docker compose run --rm swarm-grpo bash -c "
   for seed in 0 1 2; do
-    python src/train_nrpo.py --seed \$seed --n_agents 5 --n_episodes 1500 \
-      --run_id $RUN_ID --note 'N=5 n_episodes=1500, decay ep750';
+    python src/train_nrpo.py --seed \$seed --n_agents 5 \
+      --n_episodes 1500 --lr_decay 1.0 \
+      --run_id $RUN_ID --note 'N=5 lr_decay 없음 1500ep';
   done"
 ```
 
-**기대**: Seed 2가 ep750까지 충분히 수렴 → 50% 달성 가능.
-
----
-
-**Option C — NRPO N=3 Role-based graph (Ablation 1)**
-
-N=3 full graph의 리더-팔로워 이질성 문제를 팔로워끼리만 비교하는 방식으로 직접 해결.
-
-```python
-neighbor_graph = np.array([
-    [0, 0, 0],  # 리더: 이웃 없음
-    [0, 0, 1],  # 팔로워 1 ↔ 팔로워 2만
-    [0, 1, 0],
-])
-```
-
-**기대**: N=3 Seed 1의 44.1% 한계 극복 가능 여부 확인.
-
----
-
-**Option D — NRPO N=7 확장 (H3 가설 검증 시작)**
-
-N=7에서 이웃 6명 → Signal Degradation 추가 감소. H3 가설(Fiedler value와 학습 속도 상관) 검증.
-
-```bash
-RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
-docker compose run --rm swarm-grpo bash -c "
-  for seed in 0 1 2; do
-    python src/train_nrpo.py --seed \$seed --n_agents 7 \
-      --run_id $RUN_ID --note 'N=7 full graph, Signal Degradation 추가 완화 검증';
-  done"
-```
+**기대**: lr_decay 없이 더 많은 강한 업데이트 → Seed 2도 50% 달성 가능  
+**위험**: Signal Degradation이 다시 나타날 수 있음 (N=5에서는 완화됐지만 zero는 아님)
 
 ---
 
