@@ -153,7 +153,8 @@ def train(args) -> dict:
     print(f"\n{'='*60}")
     print(f"NRPO Training | seed={args.seed} | device={device_str} | N={args.n_agents}")
     print(f"episodes={args.n_episodes} | G={args.G} | graph={args.graph_type}")
-    print(f"lr={args.lr} | adv_clip={args.adv_clip}")
+    kl_str = f" | kl_coeff={args.kl_coeff} ref_interval={args.kl_ref_update_interval}" if args.kl_coeff > 0 else ""
+    print(f"lr={args.lr} | adv_clip={args.adv_clip}{kl_str}")
     print(f"save → {save_dir}")
     print(f"{'='*60}")
 
@@ -177,6 +178,7 @@ def train(args) -> dict:
         n_epochs=args.n_epochs,
         max_grad_norm=0.5,
         entropy_coeff=args.entropy_coeff,
+        kl_coeff=args.kl_coeff,
         device=device_str,
     )
 
@@ -230,13 +232,17 @@ def train(args) -> dict:
             buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip
         )
 
-        # 3. PPO-clip update
+        # 3. PPO-clip + KL update
         losses = agent.update({
             "obs":        buf["obs"],
             "actions":    buf["actions"],
             "log_probs":  buf["log_probs"],
             "advantages": advantages,
         })
+
+        # KL reference policy 주기적 갱신
+        if args.kl_coeff > 0 and ep % args.kl_ref_update_interval == 0:
+            agent.update_reference()
 
         mean_ret = float(buf["returns"].mean())
         mean_fe  = float(np.mean(buf["formation_errors"]))
@@ -247,6 +253,8 @@ def train(args) -> dict:
         writer.add_scalar("train/formation_error", mean_fe, ep)
         writer.add_scalar("train/actor_loss",  losses["actor_loss"], ep)
         writer.add_scalar("train/entropy",     losses["entropy"],    ep)
+        if "kl_loss" in losses:
+            writer.add_scalar("train/kl_loss", losses["kl_loss"], ep)
 
         eval_fe_str = "     -"
         if ep % args.eval_interval == 0:
@@ -346,6 +354,10 @@ if __name__ == "__main__":
     parser.add_argument("--entropy_coeff",  type=float, default=0.0)
     parser.add_argument("--adv_clip",       type=float, default=5.0,
                         help="NRPO advantage 클리핑 범위. 0=비활성. 기본 5.0")
+    parser.add_argument("--kl_coeff",      type=float, default=0.0,
+                        help="KL regularization 계수. 0=비활성. 기본 0.0 (Signal Degradation 방지: 0.01 권장)")
+    parser.add_argument("--kl_ref_update_interval", type=int, default=50,
+                        help="KL reference policy 갱신 주기 (episodes). 기본 50")
     parser.add_argument("--lr_decay",      type=float, default=0.1,
                         help="n_episodes//2 시점 lr 감소 비율. 1.0=비활성. 기본 0.1")
     parser.add_argument("--save_dir",  type=str, default="results/nrpo")

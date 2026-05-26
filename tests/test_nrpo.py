@@ -8,6 +8,7 @@ T4.2 — compute_nrpo_advantages: step-level 이웃 z-score, Graph Laplacian 동
 T4.3 — collect_parallel_rollouts rewards 키: 버퍼에 [G, T, N] step-level 보상 추가
 T4.4 — NRPO.update(): step-level advantages [G, T, N] 직접 사용 (broadcast 없음)
 T4.5 — train_nrpo.py smoke: 50 episodes 학습 완료 후 exit 0
+T4.6 — KL regularization: ref_actor, update_reference, KL 페널티
 """
 
 import os
@@ -333,4 +334,120 @@ class TestTrainNRPOSmoke:
         assert result.returncode == 0, (
             f"train_nrpo.py exited with {result.returncode}\n"
             f"stderr: {result.stderr.decode()[-2000:]}"
+        )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# T4.6 — KL regularization
+# ──────────────────────────────────────────────────────────────────────────────
+
+class TestKLRegularization:
+
+    def test_nrpo_has_ref_actor_when_kl_nonzero(self):
+        """kl_coeff > 0이면 ref_actor 속성이 있다."""
+        graph = make_neighbor_graph(3, "full")
+        agent = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                     neighbor_graph=graph, kl_coeff=0.01)
+        assert hasattr(agent, "ref_actor"), "ref_actor should exist when kl_coeff > 0"
+
+    def test_update_reference_copies_weights(self):
+        """update_reference() 호출 후 ref_actor 파라미터 = 현재 actor 파라미터."""
+        graph = make_neighbor_graph(3, "full")
+        agent = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                     neighbor_graph=graph, kl_coeff=0.01)
+        # actor를 업데이트해서 ref와 다르게 만들기
+        buf = make_nrpo_buffer(G=5, T=10, N=3, obs_dim=14, act_dim=2)
+        agent.update(buf)  # actor 변경됨
+        # ref_actor는 아직 초기값 — actor와 다름
+        actor_params  = [p.clone() for p in agent.actor.parameters()]
+        ref_params_old = [p.clone() for p in agent.ref_actor.parameters()]
+        # 적어도 일부 파라미터는 달라야 함 (업데이트 후)
+        # (update가 아무것도 안 했을 수도 있으므로 update_reference 동작만 검증)
+        agent.update_reference()
+        for p_actor, p_ref in zip(agent.actor.parameters(), agent.ref_actor.parameters()):
+            assert torch.equal(p_actor, p_ref), "ref_actor should match actor after update_reference()"
+
+    def test_kl_loss_included_in_stats(self):
+        """kl_coeff > 0이면 update stats에 'kl_loss' 키가 포함된다."""
+        graph = make_neighbor_graph(3, "full")
+        agent = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                     neighbor_graph=graph, kl_coeff=0.01, n_epochs=2)
+        buf = make_nrpo_buffer(G=10, T=100, N=3, obs_dim=14, act_dim=2)
+        stats = agent.update(buf)
+        assert "kl_loss" in stats, "kl_loss should be in stats when kl_coeff > 0"
+        assert np.isfinite(stats["kl_loss"])
+
+    def test_kl_coeff_zero_no_kl_in_stats(self):
+        """kl_coeff = 0이면 stats에 kl_loss가 없거나 0."""
+        graph = make_neighbor_graph(3, "full")
+        agent = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                     neighbor_graph=graph, kl_coeff=0.0, n_epochs=2)
+        buf = make_nrpo_buffer(G=10, T=100, N=3, obs_dim=14, act_dim=2)
+        stats = agent.update(buf)
+        # kl_loss가 없거나 0에 가까워야 함
+        kl = stats.get("kl_loss", 0.0)
+        assert abs(kl) < 1e-8, f"kl_loss should be ~0 when kl_coeff=0, got {kl}"
+
+    def test_kl_anchors_log_std_near_ref(self):
+        """동일 버퍼로 반복 update 시 kl_coeff↑ → log_std가 초기값에서 덜 벗어난다.
+
+        KL reg의 핵심 역할: 좋은 정책(ref)에서 drift 방지.
+        동일 배치 반복 사용 → 일관된 gradient 방향 → log_std 변화량 비교 가능.
+        """
+        graph = make_neighbor_graph(3, "full")
+
+        agent_low  = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                          neighbor_graph=graph, kl_coeff=0.0, n_epochs=5,
+                          lr=1e-2)
+        agent_high = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                          neighbor_graph=graph, kl_coeff=5.0, n_epochs=5,
+                          lr=1e-2)
+        agent_high.actor.load_state_dict(agent_low.actor.state_dict())
+        agent_high.ref_actor.load_state_dict(agent_low.actor.state_dict())
+
+        log_std_init = agent_low.actor.log_std.clone().detach()
+        # 동일 버퍼 15회 반복: 일관된 방향으로 log_std를 밀어냄
+        buf = make_nrpo_buffer(G=10, T=50, N=3, obs_dim=14, act_dim=2)
+        for _ in range(15):
+            agent_low.update(buf)
+            agent_high.update(buf)
+
+        delta_low  = (agent_low.actor.log_std  - log_std_init).abs().mean().item()
+        delta_high = (agent_high.actor.log_std - log_std_init).abs().mean().item()
+
+        assert delta_high < delta_low, (
+            f"High kl_coeff should anchor log_std near ref: "
+            f"delta_low={delta_low:.4f}, delta_high={delta_high:.4f}"
+        )
+
+    def test_save_load_preserves_ref_actor(self, tmp_path):
+        """저장·로드 후 ref_actor 파라미터가 보존된다."""
+        graph = make_neighbor_graph(3, "full")
+        agent = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                     neighbor_graph=graph, kl_coeff=0.01)
+        # ref_actor를 actor와 다르게 만들기
+        buf = make_nrpo_buffer(G=5, T=10, N=3, obs_dim=14, act_dim=2)
+        agent.update(buf)
+        path = str(tmp_path / "nrpo_kl.pt")
+        agent.save(path)
+        agent2 = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                      neighbor_graph=graph, kl_coeff=0.01)
+        agent2.load(path)
+        for p1, p2 in zip(agent.ref_actor.parameters(), agent2.ref_actor.parameters()):
+            assert torch.equal(p1, p2), "ref_actor params should be preserved after load"
+
+    def test_kl_smoke_train(self, tmp_path):
+        """kl_coeff > 0으로 50 episodes 학습 → exit 0."""
+        result = subprocess.run(
+            [
+                sys.executable, "src/train_nrpo.py",
+                "--n_episodes", "50", "--seed", "0", "--G", "3",
+                "--kl_coeff", "0.01",
+                "--save_dir", str(tmp_path / "smoke_kl"),
+            ],
+            capture_output=True, timeout=180,
+            cwd=os.path.dirname(os.path.abspath(__file__)) + "/..",
+        )
+        assert result.returncode == 0, (
+            f"KL smoke test failed: {result.stderr.decode()[-2000:]}"
         )

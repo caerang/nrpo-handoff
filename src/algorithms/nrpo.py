@@ -21,6 +21,7 @@ M²GRPO 대비 차이:
 
 from __future__ import annotations
 
+import copy
 import numpy as np
 import torch
 from typing import Dict
@@ -109,6 +110,7 @@ class NRPO:
         n_epochs: int = 4,
         max_grad_norm: float = 0.5,
         entropy_coeff: float = 0.0,
+        kl_coeff: float = 0.0,
         device: str = "cpu",
     ):
         self.obs_dim = obs_dim
@@ -120,10 +122,32 @@ class NRPO:
         self.n_epochs = n_epochs
         self.max_grad_norm = max_grad_norm
         self.entropy_coeff = entropy_coeff
+        self.kl_coeff = kl_coeff
         self.device = torch.device(device)
 
         self.actor = SharedActor(obs_dim, act_dim).to(self.device)
         self.optimizer = torch.optim.Adam(self.actor.parameters(), lr=lr)
+
+        # KL regularization: reference policy (초기값 = actor, 주기적으로 갱신)
+        if kl_coeff > 0:
+            self.ref_actor = copy.deepcopy(self.actor).to(self.device)
+            for p in self.ref_actor.parameters():
+                p.requires_grad_(False)  # ref는 gradient 불필요
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # KL Reference Policy
+    # ──────────────────────────────────────────────────────────────────────────
+
+    def update_reference(self) -> None:
+        """현재 actor의 파라미터를 ref_actor에 복사한다.
+
+        train_nrpo.py에서 kl_ref_update_interval마다 호출.
+        최근 좋은 정책으로 기준을 갱신해 Signal Degradation으로 인한 drift를 방지.
+        """
+        if self.kl_coeff > 0:
+            self.ref_actor.load_state_dict(
+                copy.deepcopy(self.actor.state_dict())
+            )
 
     # ──────────────────────────────────────────────────────────────────────────
     # Inference
@@ -180,7 +204,16 @@ class NRPO:
         if not (torch.isfinite(obs_flat).all() and torch.isfinite(acts_flat).all()):
             return {"actor_loss": 0.0, "entropy": 0.0}
 
-        actor_losses, entropies = [], []
+        # KL 계산을 위해 ref_actor의 mean 미리 계산 (gradient 불필요)
+        if self.kl_coeff > 0:
+            with torch.no_grad():
+                ref_dist = self.ref_actor._dist(obs_flat)
+                ref_mean    = ref_dist.mean                        # [G*T*N, act_dim]
+                ref_log_std = self.ref_actor.log_std.detach()      # [act_dim]
+        else:
+            ref_mean = ref_log_std = None
+
+        actor_losses, entropies, kl_losses = [], [], []
         for _ in range(self.n_epochs):
             self.optimizer.zero_grad()
 
@@ -194,7 +227,29 @@ class NRPO:
             clip_r     = ratio.clamp(1 - self.clip_eps, 1 + self.clip_eps)
             actor_loss = -torch.min(ratio * adv_flat, clip_r * adv_flat).mean()
 
-            loss = actor_loss - self.entropy_coeff * entropy.mean()
+            # 분석적 KL(π_θ || π_ref) for Gaussian:
+            #   KL = Σ_d [log(σ_ref/σ_θ) + (σ_θ²+(μ_θ-μ_ref)²)/(2σ_ref²) - 0.5]
+            # log_std 항: Signal Degradation 방지 핵심 (σ가 0에 가까워지는 것을 억제)
+            # mean 항: 정책 평균 drift 방지
+            if self.kl_coeff > 0 and ref_mean is not None:
+                cur_dist    = self.actor._dist(obs_flat)
+                cur_mean    = cur_dist.mean                        # [G*T*N, act_dim]
+                cur_log_std = self.actor.log_std                   # [act_dim]
+                ref_var     = (2 * ref_log_std).exp()              # [act_dim]
+
+                # log_std 기여: 0.5*(exp(2Δ)-1-2Δ) where Δ=log_std_θ - log_std_ref
+                delta_ls = cur_log_std - ref_log_std
+                kl_std   = (0.5 * (torch.exp(2 * delta_ls) - 1 - 2 * delta_ls)).mean()
+
+                # mean 기여: (μ_θ-μ_ref)² / (2*σ_ref²)
+                kl_mean  = ((cur_mean - ref_mean).pow(2) / (2 * ref_var + 1e-8)).mean()
+
+                kl_div = kl_std + kl_mean
+                kl_losses.append(kl_div.item())
+            else:
+                kl_div = torch.tensor(0.0, device=self.device)
+
+            loss = actor_loss + self.kl_coeff * kl_div - self.entropy_coeff * entropy.mean()
 
             if not torch.isfinite(loss):
                 break
@@ -210,24 +265,34 @@ class NRPO:
             entropies.append(entropy.mean().item())
 
         if not actor_losses:
-            return {"actor_loss": 0.0, "entropy": 0.0}
+            result = {"actor_loss": 0.0, "entropy": 0.0}
+        else:
+            result = {
+                "actor_loss": float(np.mean(actor_losses)),
+                "entropy":    float(np.mean(entropies)),
+            }
 
-        return {
-            "actor_loss": float(np.mean(actor_losses)),
-            "entropy":    float(np.mean(entropies)),
-        }
+        if self.kl_coeff > 0:
+            result["kl_loss"] = float(np.mean(kl_losses)) if kl_losses else 0.0
+
+        return result
 
     # ──────────────────────────────────────────────────────────────────────────
     # Checkpoint
     # ──────────────────────────────────────────────────────────────────────────
 
     def save(self, path: str):
-        torch.save({
+        data = {
             "actor":     self.actor.state_dict(),
             "optimizer": self.optimizer.state_dict(),
-        }, path)
+        }
+        if self.kl_coeff > 0:
+            data["ref_actor"] = self.ref_actor.state_dict()
+        torch.save(data, path)
 
     def load(self, path: str):
         ckpt = torch.load(path, map_location=self.device, weights_only=True)
         self.actor.load_state_dict(ckpt["actor"])
         self.optimizer.load_state_dict(ckpt["optimizer"])
+        if "ref_actor" in ckpt and self.kl_coeff > 0:
+            self.ref_actor.load_state_dict(ckpt["ref_actor"])
