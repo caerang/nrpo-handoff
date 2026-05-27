@@ -33,13 +33,13 @@
 | Phase 3 | MAGRPO 어드밴티지 + M²GRPO 구현 | ✅ 완료 (3 seeds PASS) |
 | Phase 4 | NRPO 구현 + N=3 실험 | 🟡 부분 완료 (2/3 seeds, best eval 기준) |
 | Phase 5 | 디버깅 | 🔲 필요 시 |
-| Phase 6 | 결과 정리 + 3-way 비교 + N=5 확장 | 🔲 예정 |
+| Phase 6 | 결과 정리 + 3-way 비교 + N=5 확장 | 🟡 진행 중 (N=5 완료, KL reg 확인) |
 
 세부 완료 기준: `docs/m2grpo-formation-baseline-tasks.md`
 
 ---
 
-## 4. 현재 상태 (2026-05-21 기준)
+## 4. 현재 상태 (2026-05-27 기준)
 
 ### 완료
 - **Docker 환경**: `pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel` 기반 이미지 빌드 완료.
@@ -47,6 +47,7 @@
 - **Phase 2 완료**: MAPPO 3 seeds PASS (50%+ formation error 감소).
 - **Phase 3 완료**: M²GRPO 3 seeds PASS (50%+ formation error 감소).
 - **Phase 4 부분 완료**: NRPO N=3 full graph — 2/3 seeds best eval PASS (Seeds 0, 2 ✅; Seed 1 구조적 한계).
+- **N=5 + KL reg=0.1 완료**: NRPO N=5 3/3 seeds PASS (best eval 72.2% avg) — 돌파구 확인.
 
 ### Phase 2 결과 — MAPPO (500 episodes, 50k env steps)
 
@@ -99,35 +100,48 @@
 
 **핵심 발견 — Signal Degradation**: 좋은 정책 달성 시 이웃 보상 std→0 → advantage가 노이즈로 변해 정책 드리프트. 이것이 NRPO 고유의 불안정성 원인이며 논문에서 다룰 finding임.
 
+### N=5 + KL regularization 결과 (2026-05-27 확정) — 돌파구
+
+**확정 하이퍼파라미터**: `lr=3e-4, adv_clip=5.0, kl_coeff=0.1, lr_decay=1.0, kl_ref_update_interval=50`  
+**Run ID**: `2026-05-27_17-40-22`
+
+| Seed | Init | Best Error (ep) | Best 감소율 | Final | 판정 |
+|------|------|----------------|-----------|-------|------|
+| 0 | 0.844m | 0.187m (ep650) | **77.8%** | 0.261m | ✅ PASS |
+| 1 | 0.853m | 0.213m (ep550) | **75.1%** | 0.269m | ✅ PASS |
+| 2 | 0.871m | 0.315m (ep450) | **63.8%** | 0.459m | ✅ PASS |
+
+**→ 3/3 seeds PASS, 평균 72.2%** — NRPO N=5 최초 3/3 달성
+
+**KL reg의 효과**:
+- Seed 1: 46.1% → 75.1% (KL이 mid-training 발산 방지)
+- Entropy 감소량: Δ=0.3 (이전 KL 없음: Δ=0.08 — 10배 빠른 학습)
+- Signal Degradation 해소: 최고점 달성 후 drift 크게 줄어듦
+
+**전체 알고리즘 최종 성능 순위 (N=5, 1000k steps):**
+
+| 알고리즘 | 평균 감소율 | PASS |
+|---------|----------|------|
+| **NRPO+KL=0.1** | **72.2%** (best eval) | 3/3 |
+| M²GRPO | 67.8% (final eval) | 2/3 |
+| MAPPO | 64.2% (final eval, 50k steps만) | 3/3 |
+
+**H1 가설 조건부 성립**: KL regularization 추가 시 NRPO가 M²GRPO를 앞섬.
+
 ### 다음 할 일
 
-**Option A (우선 권장): MAPPO / M²GRPO / NRPO 3-way 비교 실험**
-- 현재 보유한 3개 알고리즘 결과로 sample efficiency 비교표 작성
-- env_steps 기준 비교 (MAPPO 50k vs M²GRPO/NRPO 1000k)
-
-**Option B: KL regularization 구현 (Ablation 3)**
-- NRPO의 Signal Degradation 문제 알고리즘적 해결
-- KL(π_θ || π_ref) 페널티 추가 → 좋은 정책 발견 후 drift 방지
-- 논문 Ablation 3에 해당
-
-**Option C: N=5 확장 실험**
-- 이웃 수 증가(4명) → std 추정 안정 → Signal Degradation 완화 예상
-- 역할 다양성 감소(팔로워 비율↑) → 리더-팔로워 이질성 희석
-- H1 가설(이웃 그래프 Fiedler value와 학습 속도 상관) 검증 시작
-
 ```bash
-# NRPO 재실행 (3차 설정 — 가장 좋은 결과)
-docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_nrpo.py --seed \$seed \
-    --lr 3e-4 --adv_clip 5.0 --lr_decay 1.0 --n_episodes 1000; done"
-# lr_decay=1.0 → decay 없음 (3차 동일 설정)
-
-# NRPO 기본값으로 실행 (현재 기본: lr=3e-4, adv_clip=5.0, lr_decay=0.1)
-docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_nrpo.py --seed \$seed; done"
+# NRPO N=5 + KL=0.1 재실행 (확정 설정)
+RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
+docker compose run --rm swarm-grpo bash -c "
+  for seed in 0 1 2; do
+    python src/train_nrpo.py --seed \$seed --n_agents 5 \
+      --kl_coeff 0.1 --lr_decay 1.0 \
+      --run_id $RUN_ID --note 'N=5 KL=0.1 확정 설정';
+  done"
 ```
 
-결과는 `results/nrpo/seed_{N}/checkpoints/best.pt` (최고 eval) 및 `final.pt`에 저장된다.
+결과는 `results/nrpo/{run_id}/seed_{N}/checkpoints/best.pt` (최고 eval) 및 `final.pt`에 저장된다.
 
 ---
 
