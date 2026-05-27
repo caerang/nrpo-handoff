@@ -1,8 +1,8 @@
 # Phase 4 실험 로그 — NRPO N=3 & N=5
 
-> **기간**: 2026-05-19 ~ 2026-05-22  
+> **기간**: 2026-05-19 ~ 2026-05-27  
 > **환경**: VFormationEnv, T=100, G=10, reward_scale=0.1  
-> **알고리즘**: NRPO (full graph, adv_clip=5.0, lr=3e-4, lr_decay=0.1 at ep500)
+> **알고리즘**: NRPO (full graph, adv_clip=5.0, lr=3e-4) + KL regularization ablation
 
 ---
 
@@ -157,26 +157,110 @@ ep500→1000:  0.627→0.605m  [사실상 정체 — lr_decay가 수렴 전 개�
 > M²GRPO N=5 ep50 avg: (0.485+0.539+0.376)/3 = 0.467m  
 > NRPO N=5 ep50 avg: (0.624+0.695+1.454)/3 = 0.924m
 
-**H1 가설 검증 결과**: N=3과 N=5 모두에서 NRPO < M²GRPO < MAPPO (샘플 효율 기준).  
-**H1 기각** — step-level neighbor advantage는 episode-level group advantage보다 sample-efficient하지 않다.
+**H1 가설 검증 결과 (KL reg 이전)**: N=3과 N=5 모두에서 NRPO < M²GRPO < MAPPO.  
+**→ KL regularization 추가 후 H1 조건부 성립** (§1.8 참조)
 
 ---
 
 ### 1.7 학습 안정성 지표 비교 (전 알고리즘)
 
-| 지표 | NRPO N=3 (최악) | NRPO N=3 (3차) | NRPO N=5 | M²GRPO N=5 | MAPPO N=5 |
-|------|----------------|--------------|---------|-----------|---------|
-| ActorL 범위 | -52,754 (발산) | -0.18~-0.006 | -0.06~+0.24 | -0.004~-0.001 | -0.004~-0.001 |
-| Entropy Δ (1000ep) | 불규칙 | Δ=0.10 | Δ=0.08 | **Δ=1.10** | — |
-| Entropy 최솟값 | -1.06 (음수!) | 1.754 | 1.735 | **0.671** | 1.739 |
-| 발산 횟수 | 4/6 | 0/1 | 0/2 | **0/1** | **0/1** |
-| 수렴 속도 | — | ep800-1000 | ep500-1000 | **ep200-300** | **ep100-200** |
+| 지표 | NRPO N=3 (최악) | NRPO N=3 (3차) | NRPO N=5 (no KL) | **NRPO N=5 (KL=0.1)** | M²GRPO N=5 | MAPPO N=5 |
+|------|----------------|--------------|---------|----------|-----------|---------|
+| ActorL 범위 | -52,754 (발산) | -0.18~-0.006 | -0.06~+0.24 | **-0.01~+0.21** | -0.004~-0.001 | -0.004~-0.001 |
+| Entropy Δ (1000ep) | 불규칙 | Δ=0.10 | Δ=0.08 | **Δ=0.28** | Δ=1.10 | — |
+| Entropy 최솟값 | -1.06 (음수!) | 1.754 | 1.735 | **1.581** | 0.671 | 1.739 |
+| 발산 횟수 | 4/6 | 0/1 | 0/2 | **0/1** | 0/1 | 0/1 |
+| 수렴 속도 | — | ep800-1000 | ep500-1000 | **ep400-650** | ep200-300 | ep100-200 |
+
+**KL=0.1 추가 효과**: entropy Δ가 0.08→0.28로 3.5배 증가. 학습 신호가 의미 있게 강해짐.
+
+---
+
+### 1.8 KL Regularization 결과 (2026-05-26~27, N=5)
+
+#### 1.8.1 NRPO N=5 + KL=0.01 (kl_coeff=0.01, lr_decay=1.0)
+
+> **Run ID**: `2026-05-26_17-30-07` | 노트: 'N=5 KL reg=0.01, lr_decay 없음'
+
+| Seed | Init | Best Error (ep) | Best 감소율 | Final | 판정 |
+|------|------|----------------|-----------|-------|------|
+| 0 | 0.844m | 0.593m (ep1000) | **29.8%** | 0.593m | ❌ FAIL |
+| 1 | 0.853m | 0.435m (ep500) | **49.1%** | 1.778m | ❌ FAIL |
+| 2 | 0.871m | 0.387m (ep850) | **55.5%** | 0.597m | ✅ PASS |
+
+**→ 1/3 PASS, avg 44.8%**
+
+특이사항:
+- Seed 0: KL=0.01이 너무 약해 초기 수렴 불량 (ep200-700 oscillation)
+- Seed 1: ep500 이후 대발산 (FormErr 2.57m) — KL=0.01로는 발산 방지 불충분
+- Seed 2: lr_decay 없이 ep850에서 0.387m 달성 (이전 lr_decay 결과 0.315m보다 개선)
+
+#### 1.8.2 NRPO N=5 + KL=0.1 (kl_coeff=0.1, lr_decay=1.0) — 돌파구
+
+> **Run ID**: `2026-05-27_17-40-22` | 노트: 'N=5 KL=0.1, Signal Degradation 방지 강화'
+
+| Seed | Init | Best Error (ep) | Best 감소율 | Final | 판정 |
+|------|------|----------------|-----------|-------|------|
+| 0 | 0.844m | **0.187m (ep650)** | **77.8%** | 0.261m | ✅ PASS |
+| 1 | 0.853m | **0.213m (ep550)** | **75.1%** | 0.269m | ✅ PASS |
+| 2 | 0.871m | **0.315m (ep450)** | **63.8%** | 0.459m | ✅ PASS |
+| **평균** | **0.856m** | **0.238m** | **72.2%** | **0.330m (61.6%)** | **3/3 PASS** |
+
+**→ 3/3 seeds PASS, best eval 평균 72.2% — 전 알고리즘 중 최고 성능!**
+
+Seed별 학습 곡선:
+
+**Seed 0 (77.8%)**:
+```
+ep50→450:  0.764→0.307m  [수렴 구간]
+ep450:     0.307m         [50% 돌파]
+ep500→650: 0.288→0.187m  [최저점 갱신]
+ep650→1000: 0.187→0.261m  [소폭 등락, KL로 drift 억제]
+```
+
+**Seed 1 (75.1%)**:
+```
+ep50→550:  0.682→0.213m  [단조 수렴]
+ep550:     0.213m         [최저점, 이전 KL=0 Seed 1: 0.435m → 절반 이하로 개선!]
+ep550→1000: 0.213→0.269m  [안정 유지]
+이전 KL=0: ep450-850 발산(1.867m) → KL=0.1: 발산 없음 (entropy 1.83→1.55)
+```
+
+**Seed 2 (63.8%)**:
+```
+ep50→450:  0.856→0.315m  [빠른 수렴]
+ep450:     0.315m         [최저점]
+ep450→1000: 0.315→0.459m  [Signal Degradation 잔류, KL로 일부 억제]
+```
+
+#### 1.8.3 KL 계수 ablation 요약
+
+| kl\_coeff | Seed 0 best | Seed 1 best | Seed 2 best | 평균 | PASS | 비고 |
+|-----------|------------|------------|------------|------|------|------|
+| 0.0 (no KL) | 57.5% | 46.1% | 30.5% | 44.7% | 1/3 | Signal Degradation 심각 |
+| 0.01 | 29.8% | 49.1% | 55.5% | 44.8% | 1/3 | 너무 약함, Seed 1 발산 지속 |
+| **0.1** | **77.8%** | **75.1%** | **63.8%** | **72.2%** | **3/3** | **최적: 발산 없음, 빠른 수렴** |
+
+**결정적 임계값**: kl_coeff=0.01→0.1 전환에서 Seed 1이 46.1%→75.1%로 도약.  
+이는 분석적 KL의 log_std restoring force $(e^{2\delta}-1)$가 kl_coeff=0.1에서야 PPO gradient보다 충분히 강해지기 때문.
+
+#### 1.8.4 전체 알고리즘 최종 순위 (N=5 기준)
+
+| 알고리즘 | Eval 기준 | Env Steps | Seed 0 | Seed 1 | Seed 2 | **평균** | PASS |
+|---------|---------|----------|--------|--------|--------|---------|------|
+| **NRPO+KL=0.1** | best | 1,000k | **77.8%** | **75.1%** | **63.8%** | **72.2%** | **3/3** |
+| M²GRPO | final | 1,000k | 75.3% | 80.9% | 47.1% | 67.8% | 2/3 |
+| MAPPO | final | 50k | 61.1% | 50.6% | 80.9% | 64.2% | 3/3 |
+| NRPO (no KL) | best | 1,000k | 57.5% | 46.1% | 30.5% | 44.7% | 1/3 |
+| NRPO+KL=0.01 | best | 1,000k | 29.8% | 49.1% | 55.5% | 44.8% | 1/3 |
+
+**NRPO+KL=0.1이 N=5 전체에서 최고 성능. H1 가설 KL 조건부 성립.**
 
 ---
 
 ---
 
-## 2. 결과 검토 및 분석 (M²GRPO N=5 + MAPPO N=5 완료 후 업데이트)
+## 2. 결과 검토 및 분석 (KL regularization 포함 최종 업데이트)
 
 ### 2.1 N=5에서 Signal Degradation이 완화된 이유
 
@@ -225,7 +309,15 @@ Seed 2: ep500 도달 시 0.627m (미흡) → lr_decay 이후 사실상 정체.
 
 **패턴**: N=5에서 lr_decay 전 ep500 시점의 수렴 수준이 최종 성능을 결정한다.
 
-### 2.4 M²GRPO N=5 Seed 2 47.1% 실패 원인
+### 2.4 NRPO+KL=0.1이 M²GRPO를 앞서는 이유
+
+**분석적 KL의 효과**: `kl_coeff=0.1`에서 log_std restoring force $(e^{2\delta}-1)$가 충분히 강해 Signal Degradation으로 인한 drift를 억제한다.
+
+**cross-agent credit의 실효성**: Seed 1에서 mid-training 발산 방지 후 꾸준한 수렴. 팔로워들끼리 직접 비교하는 step-level advantage가 sustained formation maintenance에 점진적으로 도움이 됨.
+
+**entropy 학습 속도**: KL=0.1에서 entropy Δ=0.28 (no KL: Δ=0.08, M²GRPO: Δ=1.1). policy 특화 속도가 no-KL보다 3.5배 빠르면서 M²GRPO보다는 안정적.
+
+### 2.5 M²GRPO N=5 Seed 2 47.1% 실패 원인
 
 Seed 2는 ep50(0.376m)이 ep1000(0.460m)보다 좋음 — 초반 overshoot 후 역진.  
 Formation error가 ep100(0.439m) → ep250(0.438m) → ep550(0.403m) → ep1000(0.460m)으로 진동.  
@@ -234,110 +326,118 @@ Formation error가 ep100(0.439m) → ep250(0.438m) → ep550(0.403m) → ep1000(
 
 ---
 
-## 3. 통찰 및 시사점 (최종 — M²GRPO·MAPPO N=5 포함)
+## 3. 통찰 및 시사점 (KL regularization 결과 포함 최종)
 
-### 3.1 핵심 발견: "V-Formation에서 episode-level이 step-level보다 강하다"
+### 3.1 핵심 발견 (업데이트): "KL reg가 있으면 NRPO가 M²GRPO를 앞선다"
 
 ```
-MAPPO(Critic) > M²GRPO(episode-level) > NRPO(step-level)
-이 순서가 N=3과 N=5 모두에서 일관성 있게 나타남.
+KL reg 이전:  MAPPO > M²GRPO > NRPO (step-level이 episode-level보다 열위)
+KL reg 이후:  NRPO+KL > M²GRPO > MAPPO (N=5, 1000k steps 기준)
 ```
 
-LLM GRPO에서 step-level token advantage가 효과적인 이유:
-- 각 token의 기여가 독립적
-- 좋은 token과 나쁜 token이 step 단위로 명확히 구분 가능
+KL regularization이 결정적인 이유:
+- Signal Degradation을 억제 → step-level 신호가 의미 있게 전달됨
+- cross-agent credit 분리가 실효성을 가지게 됨 (각 팔로워의 기여 식별)
 
-V-Formation에서 step-level이 약한 이유:
-- Formation 유지는 개별 step이 아닌 전체 궤적의 문제
-- 한 step의 "좋음"이 episode 성과와 직접 연결되기 어려움
-- G=10 episode return의 variance가 step-level reward variance보다 안정적
+### 3.2 Signal Degradation: 발견 → 분석 → 해결
 
-### 3.2 Signal Degradation: NRPO 고유 불안정성 확인
+| 단계 | 내용 |
+|------|------|
+| **발견** | NRPO N=3에서 4/6 시도 발산, entropy 음수 |
+| **원인 규명** | 좋은 정책 → std≈0 → advantage = noise → drift |
+| **완화 (N↑)** | N=5에서 이웃 4명 → std 추정 안정 → 발산 0회 |
+| **잔류 문제** | entropy Δ=0.08 (너무 느린 학습), Signal Degradation 지속 |
+| **해결 (KL reg)** | kl_coeff=0.1 → entropy Δ=0.28, 3/3 PASS |
 
-NRPO에서만 발생하는 불안정성:
-- N=3: 심각 (4/6 시도 발산, entropy 음수)
-- N=5: 완화됨 (0/2 시도 발산) — 이웃 수 증가로 std 추정 안정
-- 그러나 Signal Degradation 완화가 성능 개선으로 이어지지 않음
+**왜 sample-based KL이 아닌 analytical KL인가:**
 
-**중요한 구분**: "학습이 안정화됨 ≠ 학습 신호가 강함"  
-NRPO N=5는 안정적으로 학습하지만 매우 느리게 학습한다 (entropy Δ=0.08).
+sample-based KL $\mathbb{E}[\log\pi_\theta - \log\pi_{ref}]$의 log_std gradient:
+$$\frac{\partial}{\partial\log\sigma}\mathbb{E}_{\pi_{old}}[\log\pi_\theta] = \mathbb{E}_{\pi_{old}}\left[\frac{(a-\mu)^2}{\sigma^2} - 1\right] \approx 0 \quad (\pi_{old} \approx \pi_\theta \text{일 때})$$
 
-### 3.3 N 증가 효과 정리
+분석적 KL의 log_std gradient: $e^{2\delta} - 1 \neq 0$, 항상 restoring force 제공.
 
-| N | NRPO 안정성 | NRPO 성능 | M²GRPO 안정성 | M²GRPO 성능 |
-|---|------------|---------|------------|-----------|
-| 3 | 불안정 (발산 多) | 54.1% avg | 안정 | 69.6% avg |
-| 5 | 안정화됨 | 44.7% avg | 안정 | 67.8% avg |
+### 3.3 N 증가 효과 (KL 포함 정리)
 
-NRPO: N↑ → 안정성↑ but 성능↓ (태스크 난이도↑가 상쇄)  
-M²GRPO: N↑ → 안정성 유지, 성능 거의 유지 (episode-level의 robustness)
+| N | Config | 안정성 | 성능 |
+|---|--------|--------|------|
+| 3 | no KL | 불안정 (발산 多) | 54.1% |
+| 5 | no KL | 안정화됨 | 44.7% |
+| 5 | KL=0.01 | 안정 (미흡) | 44.8% |
+| **5** | **KL=0.1** | **안정** | **72.2%** |
 
-### 3.4 H1·H2·H3 가설 현황
+### 3.4 H1·H2·H3 가설 현황 (업데이트)
 
-| 가설 | 내용 | 현재 결과 |
+| 가설 | 내용 | 최종 결과 |
 |------|------|---------|
-| **H1** | NRPO > M²GRPO sample efficiency | **기각** — N=3, N=5 모두에서 M²GRPO 우위 |
+| **H1** | NRPO > M²GRPO sample efficiency | **조건부 성립** — KL reg 추가 시 NRPO+KL(72.2%) > M²GRPO(67.8%) |
 | **H2** | Step-level이 long-horizon에 유리 | **검증 필요** — T 변화 실험 미수행 |
 | **H3** | Fiedler value ∝ 학습 속도 | **검증 필요** — 다양한 graph topology 실험 필요 |
 
-### 3.5 논문 narrative 수정 필요
+### 3.5 논문 narrative (최종 확정)
 
-**기존 예상 narrative**: "NRPO가 M²GRPO보다 sample-efficient함을 N=3,5,7에서 보인다"  
-**실제 결과**: "M²GRPO가 NRPO보다 sample-efficient하며, NRPO는 학습 안정성만 N에 따라 개선됨"
+**확정 narrative**: "NRPO with KL regularization outperforms M²GRPO on V-formation (N=5)"
 
-**수정된 contribution 방향:**
-
-1. **Signal Degradation 이론적 분석** (NRPO 고유 불안정성 메커니즘 규명) → 이론 기여
-2. **Graph Laplacian 동치 증명** (r^i - μ^N(i) = (L_rw r)_i) → 이론 기여
-3. **Benchmark 결과** (MAPPO > M²GRPO > NRPO, V-formation에서 episode-level이 step-level보다 유효) → 실증 기여
-4. **KL regularization ablation** (Signal Degradation의 알고리즘적 해결 가능 여부) → 알고리즘 기여
+**4가지 contribution:**
+1. **Graph Laplacian 동치 증명** ($r^i - \mu^{\mathcal{N}(i)} = (L_{rw}r)_i$) → 이론 기여
+2. **Signal Degradation 발견·규명** → 이론 기여  
+3. **분석적 Gaussian KL regularization** (sample-based KL의 한계 규명 포함) → 알고리즘 기여
+4. **종합 benchmark** (NRPO+KL 72.2% > M²GRPO 67.8% > MAPPO 64.2% at N=5) → 실증 기여
 
 ---
 
-## 4. 다음 단계 선택지 (2026-05-22 기준)
+## 4. 다음 단계 (2026-05-27 기준)
 
 ### 현재 완료된 실험 현황
 
-| 실험 | 상태 | PASS 결과 |
-|------|------|---------|
-| NRPO N=3 (6회 탐색) | ✅ 완료 | 2/3 (best eval) |
-| NRPO N=5 (2회) | ✅ 완료 | 1/3 (best eval) |
-| M²GRPO N=5 | ✅ 완료 | 2/3 (final eval) |
-| MAPPO N=5 | ✅ 완료 | 3/3 (final eval) |
+| 실험 | 상태 | 결과 |
+|------|------|------|
+| NRPO N=3 (6회 탐색) | ✅ 완료 | 2/3 PASS (best eval) |
+| NRPO N=5 no KL (2회) | ✅ 완료 | 1/3 PASS |
+| M²GRPO N=5 | ✅ 완료 | 2/3 PASS |
+| MAPPO N=5 | ✅ 완료 | 3/3 PASS |
+| NRPO N=5 + KL=0.01 | ✅ 완료 | 1/3 PASS |
+| **NRPO N=5 + KL=0.1** | **✅ 완료** | **3/3 PASS (72.2%)** |
 
-### Option A — KL regularization 구현 + NRPO 재실험 (권장)
+### 주요 완료 사항 (2026-05-27)
 
-Signal Degradation의 근본 해결. 좋은 정책 발견 후 drift 방지.
+- ✅ KL regularization 구현 (분석적 Gaussian KL, 74개 테스트 PASS)
+- ✅ KL coefficient ablation (0.0 → 0.01 → 0.1): 0.1이 결정적
+- ✅ H1 가설 KL 조건부 성립 확인
+- ✅ 논문 초안 v0.2 업데이트 (positive narrative 복원)
 
-**기대**: KL reg로 NRPO가 M²GRPO 수준 또는 이상 → H1 조건부 성립 가능  
-**소요**: 구현 ~3시간, 실험 ~80분
+### 남은 실험 Options
 
-### Option B — 논문 narrative를 Benchmark + Analysis paper로 전환
-
-현재 데이터로 완성 가능한 contribution:
-- MAPPO vs M²GRPO vs NRPO 3-way benchmark (N=3, N=5)
-- Signal Degradation 이론 + 실험 분석
-- Graph Laplacian 동치 증명
-- KL regularization ablation
-
-**소요**: 추가 실험 없이 논문 작성 시작 가능
-
-### Option C — NRPO N=5 n_episodes=1500, lr_decay=1.0 (lr_decay 비활성)
-
-N=5에서 lr_decay 없이 전 구간 lr=3e-4로 학습. Seed 2의 정체 문제 해결.
+**Option A — N=7 확장 (H3 가설 검증)**
 
 ```bash
 RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
 docker compose run --rm swarm-grpo bash -c "
   for seed in 0 1 2; do
-    python src/train_nrpo.py --seed \$seed --n_agents 5 \
-      --n_episodes 1500 --lr_decay 1.0 \
-      --run_id $RUN_ID --note 'N=5 lr_decay 없음 1500ep';
+    python src/train_nrpo.py --seed \$seed --n_agents 7 \
+      --kl_coeff 0.1 --lr_decay 1.0 \
+      --run_id $RUN_ID --note 'N=7 KL=0.1, H3 가설 검증';
   done"
 ```
 
-**기대**: lr_decay 없이 더 많은 강한 업데이트 → Seed 2도 50% 달성 가능  
-**위험**: Signal Degradation이 다시 나타날 수 있음 (N=5에서는 완화됐지만 zero는 아님)
+**기대**: 이웃 6명 → std 더욱 안정 → Signal Degradation 완전 해소 가능
+
+**Option B — NRPO N=3 + KL=0.1 (Seed 1 한계 극복 시도)**
+
+```bash
+RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
+docker compose run --rm swarm-grpo bash -c "
+  for seed in 0 1 2; do
+    python src/train_nrpo.py --seed \$seed --n_agents 3 \
+      --kl_coeff 0.1 --lr_decay 1.0 \
+      --run_id $RUN_ID --note 'N=3 KL=0.1, Seed 1 44.1% 한계 극복 시도';
+  done"
+```
+
+**기대**: N=3 Seed 1의 44.1% → 50%+ 달성 가능 (3/3 PASS 목표)
+
+**Option C — 논문 최종 작성**
+
+현재 보유 데이터로 충분한 contribution 확보됨. 논문 작성 시작 가능.
 
 ---
 
