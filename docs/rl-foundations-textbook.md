@@ -346,6 +346,126 @@ $$\nabla_\theta \log p_\theta(x) = \frac{1}{p_\theta(x)} \cdot \nabla_\theta p_\
 
 양변에 $p_\theta(x)$를 곱하면 박스 식이 된다.
 
+#### 상세 유도 — 단계별 분해
+
+"한 줄 유도"는 개요이다. 각 단계가 실제로 어떻게 분해되는지 천천히 풀어보자. $\theta \in \mathbb{R}^d$ 일반적인 벡터 파라미터로 유도한다.
+
+---
+
+**사전 가정 (필수 확인)**
+
+이 트릭이 적법하게 쓰이려면 두 조건이 필요하다.
+
+- **조건 1**: $p_\theta(x)$가 $\theta$에 대해 **미분 가능 (differentiable)**하다.
+- **조건 2**: 다루는 $x$ 범위에서 $p_\theta(x) > 0$이다. ($p_\theta(x) = 0$이면 $\log 0 = -\infty$로 발산해 트릭 적용 불가.)
+
+연속 확률분포는 support 위에서 보통 조건 2를 만족한다. Gaussian은 모든 $x \in \mathbb{R}$에서 밀도 $> 0$이므로 두 조건 모두 충족.
+
+---
+
+**Step 1 — 합성 함수로 분해하기 (Chain Rule 준비)**
+
+$\log p_\theta(x)$를 두 함수의 합성으로 본다.
+
+$$h(\theta) = \log p_\theta(x) = g(u(\theta))$$
+
+- **내부 함수**: $u(\theta) = p_\theta(x)$ — $x$를 고정했을 때, $\theta$만의 함수
+- **외부 함수**: $g(u) = \log u$ — $u > 0$에서 정의
+
+"$\theta$를 바꾼다 → $p_\theta(x)$ 값이 바뀐다 → 그 로그가 바뀐다" 라는 인과 사슬을 두 단계로 명시한 것이다.
+
+---
+
+**Step 2 — Chain Rule 적용 (각 성분 $\theta_k$에 대해)**
+
+$\theta \in \mathbb{R}^d$의 $k$번째 성분 $\theta_k$에 대한 편미분:
+
+$$\frac{\partial}{\partial \theta_k} \log p_\theta(x) = \frac{\partial g}{\partial u}\bigg|_{u = p_\theta(x)} \cdot \frac{\partial u}{\partial \theta_k}$$
+
+각 인자를 따로 계산한다.
+
+**외부 함수 미분** $\left(g(u) = \log u\right)$:
+
+$$\frac{d g}{d u} = \frac{d}{du} \log u = \frac{1}{u}$$
+
+$u = p_\theta(x)$를 대입:
+
+$$\frac{\partial g}{\partial u}\bigg|_{u = p_\theta(x)} = \frac{1}{p_\theta(x)}$$
+
+**내부 함수 미분** $\left(u(\theta) = p_\theta(x)\right)$:
+
+$$\frac{\partial u}{\partial \theta_k} = \frac{\partial p_\theta(x)}{\partial \theta_k}$$
+
+"$\theta_k$가 아주 조금 바뀔 때, 점 $x$에서의 확률밀도값이 얼마나 바뀌는가." 신경망 파라미터라면 backprop으로 계산된다.
+
+**둘을 합치면:**
+
+$$\frac{\partial}{\partial \theta_k} \log p_\theta(x) = \frac{1}{p_\theta(x)} \cdot \frac{\partial p_\theta(x)}{\partial \theta_k}$$
+
+---
+
+**Step 3 — 모든 성분을 gradient 벡터로 묶기**
+
+위 편미분 등식이 $k = 1, \dots, d$ 전체에 동시에 성립하므로 열 벡터로 쌓으면:
+
+$$\begin{pmatrix} \dfrac{\partial \log p_\theta(x)}{\partial \theta_1} \\[6pt] \vdots \\[2pt] \dfrac{\partial \log p_\theta(x)}{\partial \theta_d} \end{pmatrix} = \frac{1}{p_\theta(x)} \begin{pmatrix} \dfrac{\partial p_\theta(x)}{\partial \theta_1} \\[6pt] \vdots \\[2pt] \dfrac{\partial p_\theta(x)}{\partial \theta_d} \end{pmatrix}$$
+
+gradient 기호로 압축:
+
+$$\nabla_\theta \log p_\theta(x) = \frac{1}{p_\theta(x)} \cdot \nabla_\theta p_\theta(x)$$
+
+---
+
+**Step 4 — 양변에 $p_\theta(x)$를 곱해 박스 식 완성**
+
+조건 2에 의해 $p_\theta(x) > 0$이므로 양변에 곱해도 부호나 방향이 뒤집히지 않는다:
+
+$$\boxed{\nabla_\theta p_\theta(x) = p_\theta(x) \cdot \nabla_\theta \log p_\theta(x)} \quad \checkmark$$
+
+---
+
+**구체 예 — Gaussian 분포로 확인**
+
+추상적 유도를 가장 흔히 쓰이는 분포로 검증해보자. 평균 파라미터 $\mu$ (스칼라), 고정 분산 $\sigma^2$인 1차원 Gaussian:
+
+$$p_\mu(x) = \frac{1}{\sqrt{2\pi}\,\sigma} \exp\!\left(-\frac{(x-\mu)^2}{2\sigma^2}\right)$$
+
+**방법 A — $p_\mu(x)$를 $\mu$에 대해 직접 미분:**
+
+지수 부분에 Chain Rule 적용 ($e^{f(\mu)}$의 미분은 $f'(\mu)\cdot e^{f(\mu)}$):
+
+$$\frac{d}{d\mu} p_\mu(x) = \frac{1}{\sqrt{2\pi}\,\sigma} \cdot \exp\!\left(-\frac{(x-\mu)^2}{2\sigma^2}\right) \cdot \frac{d}{d\mu}\!\left[-\frac{(x-\mu)^2}{2\sigma^2}\right]$$
+
+$$= p_\mu(x) \cdot \frac{x - \mu}{\sigma^2}$$
+
+**방법 B — log-derivative 경로 ($\log p_\mu(x)$를 먼저 구한 뒤 미분):**
+
+$$\log p_\mu(x) = \underbrace{-\log(\sqrt{2\pi}\,\sigma)}_{\mu\text{에 무관, 미분 시 }0} - \frac{(x-\mu)^2}{2\sigma^2}$$
+
+$$\frac{d}{d\mu} \log p_\mu(x) = \frac{d}{d\mu}\!\left[-\frac{(x-\mu)^2}{2\sigma^2}\right] = \frac{x - \mu}{\sigma^2}$$
+
+박스 식 적용:
+
+$$\frac{d}{d\mu} p_\mu(x) = p_\mu(x) \cdot \underbrace{\frac{x-\mu}{\sigma^2}}_{\displaystyle\frac{d}{d\mu}\log p_\mu(x)} \quad \checkmark$$
+
+두 방법이 같은 결과를 준다. **방법 B가 실전에서 유리한 이유**: 지수 함수에서 $\log$를 취하면 $\exp$이 사라져 계산이 단순해진다. 로그를 먼저 취하는 것이 log-derivative trick의 핵심 이득이다.
+
+**수치로도 검증 ($\mu=0$, $\sigma=1$, $x=1$)**:
+
+$$p_0(1) = \frac{1}{\sqrt{2\pi}} e^{-1/2} \approx 0.2420$$
+
+$$\frac{d}{d\mu} p_\mu(1)\bigg|_{\mu=0} = 0.2420 \cdot \frac{1 - 0}{1} = 0.2420$$
+
+유한 차분 (forward difference) 확인: $\dfrac{p_{0.001}(1) - p_0(1)}{0.001} \approx 0.2420$ — 수치적으로도 일치.
+
+**이 예가 swarm RL과 직접 연결되는 이유**: 연속 행동 공간의 정책을 $\pi_\theta(\cdot|s) = \mathcal{N}(\mu_\theta(s),\, \sigma^2)$로 두는 것이 swarm/robot RL의 표준이다. 이 경우:
+
+$$\log \pi_\theta(a | s) = \text{const} - \frac{(a - \mu_\theta(s))^2}{2\sigma^2}$$
+
+log-derivative는 그 자리에서 바로 계산 가능하고 — 위 예제의 $\frac{x-\mu}{\sigma^2}$ 패턴이 신경망 $\mu_\theta(s)$에 대한 backprop으로 이어진다.
+
+---
+
 #### 왜 이게 결정적인가 — 기댓값에 적용
 
 분포 $p_\theta$ 하의 어떤 함수 $f(x)$의 기댓값을 $\theta$로 미분해보자.
