@@ -1,6 +1,6 @@
 # Phase 4 실험 로그 — NRPO N=3 & N=5
 
-> **기간**: 2026-05-19 ~ 2026-05-27  
+> **기간**: 2026-05-19 ~ 2026-06-10  
 > **환경**: VFormationEnv, T=100, G=10, reward_scale=0.1  
 > **알고리즘**: NRPO (full graph, adv_clip=5.0, lr=3e-4) + KL regularization ablation
 
@@ -385,7 +385,7 @@ $$\frac{\partial}{\partial\log\sigma}\mathbb{E}_{\pi_{old}}[\log\pi_\theta] = \m
 
 ---
 
-## 4. 다음 단계 (2026-05-27 기준)
+## 4. 다음 단계 (2026-06-10 기준)
 
 ### 현재 완료된 실험 현황
 
@@ -397,17 +397,36 @@ $$\frac{\partial}{\partial\log\sigma}\mathbb{E}_{\pi_{old}}[\log\pi_\theta] = \m
 | MAPPO N=5 | ✅ 완료 | 3/3 PASS |
 | NRPO N=5 + KL=0.01 | ✅ 완료 | 1/3 PASS |
 | **NRPO N=5 + KL=0.1** | **✅ 완료** | **3/3 PASS (72.2%)** |
+| NRPO N=3 + KL=0.1 (Option B) | ✅ 완료 (2026-06-10) | 2/3 PASS — Seed 1 한계 미해소 |
 
-### 주요 완료 사항 (2026-05-27)
+### 주요 완료 사항 (2026-05-27 ~ 2026-06-10)
 
 - ✅ KL regularization 구현 (분석적 Gaussian KL, 74개 테스트 PASS)
 - ✅ KL coefficient ablation (0.0 → 0.01 → 0.1): 0.1이 결정적
 - ✅ H1 가설 KL 조건부 성립 확인
 - ✅ 논문 초안 v0.2 업데이트 (positive narrative 복원)
+- ✅ **Option B 실행 완료 (2026-06-10)**: N=3 + KL=0.1 → 2/3 PASS. KL이 Seed 1을 44.1%→46.8%로 소폭 개선했으나 50% 미달. **N=3의 구조적 한계는 KL로 극복 불가**로 결론.
+
+### Option B 결과 — NRPO N=3 + KL=0.1 (2026-06-10 확정)
+
+> **Run ID**: `2026-06-10_15-10-22` (재현 검증용; `2026-05-27_19-22-48`와 숫자 완전 동일 → 결정론적 재현성 확인)
+> **설정**: lr=3e-4, adv_clip=5.0, kl_coeff=0.1, lr_decay=1.0, n_episodes=1000
+
+| Seed | Init | Best Error (ep) | Best 감소율 | Final | 판정 |
+|------|------|----------------|-----------|-------|------|
+| 0 | 0.607m | 0.251m (ep650)  | **58.7%** | 0.262m | ✅ PASS |
+| 1 | 0.620m | 0.330m (ep1000) | **46.8%** | 0.330m | ❌ FAIL |
+| 2 | 0.594m | 0.150m (ep500)  | **74.8%** | 0.313m | ✅ PASS |
+
+**→ 2/3 seeds PASS (평균 best 60.1%)**
+
+**결론**: N=3 + KL=0.1은 N=3 무(無)KL(2/3, Seed 1 44.1%) 대비 Seed 1만 +2.7%p 개선. 여전히 Seed 1은 FAIL.
+- 원인: N=3 full graph에서 이웃 수=2 + 리더 보상이 팔로워 평균 오차와 동일 → 비교 왜곡(§5). KL은 발산을 억제할 뿐 이 구조적 신호 왜곡 자체는 해소하지 못함.
+- **시사점**: NRPO의 3/3 PASS는 N≥5(이웃 ≥4)에서만 달성됨 → "이웃 수가 NRPO 안정성의 핵심 요인"이라는 H3 narrative 강화.
 
 ### 남은 실험 Options
 
-**Option A — N=7 확장 (H3 가설 검증)**
+**Option A — N=7 확장 (H3 가설 검증)** ⬅️ 미실행 (최우선 후보)
 
 ```bash
 RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
@@ -419,23 +438,11 @@ docker compose run --rm swarm-grpo bash -c "
   done"
 ```
 
-**기대**: 이웃 6명 → std 더욱 안정 → Signal Degradation 완전 해소 가능
+**기대**: 이웃 6명 → std 더욱 안정 → Signal Degradation 완전 해소 + N 증가 ∝ 안정성 곡선 확보 (H3 정량 근거)
 
-**Option B — NRPO N=3 + KL=0.1 (Seed 1 한계 극복 시도)**
+**~~Option B — NRPO N=3 + KL=0.1~~ ✅ 완료 (2026-06-10)** — 위 "Option B 결과" 참조. 2/3 PASS, Seed 1 한계 미해소.
 
-```bash
-RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
-docker compose run --rm swarm-grpo bash -c "
-  for seed in 0 1 2; do
-    python src/train_nrpo.py --seed \$seed --n_agents 3 \
-      --kl_coeff 0.1 --lr_decay 1.0 \
-      --run_id $RUN_ID --note 'N=3 KL=0.1, Seed 1 44.1% 한계 극복 시도';
-  done"
-```
-
-**기대**: N=3 Seed 1의 44.1% → 50%+ 달성 가능 (3/3 PASS 목표)
-
-**Option C — 논문 최종 작성**
+**Option C — 논문 최종 작성** ⬅️ 미실행 (즉시 착수 가능)
 
 현재 보유 데이터로 충분한 contribution 확보됨. 논문 작성 시작 가능.
 

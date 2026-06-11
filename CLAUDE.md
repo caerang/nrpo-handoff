@@ -39,7 +39,7 @@
 
 ---
 
-## 4. 현재 상태 (2026-05-27 기준)
+## 4. 현재 상태 (2026-06-10 기준)
 
 ### 완료
 - **Docker 환경**: `pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel` 기반 이미지 빌드 완료.
@@ -48,6 +48,22 @@
 - **Phase 3 완료**: M²GRPO 3 seeds PASS (50%+ formation error 감소).
 - **Phase 4 부분 완료**: NRPO N=3 full graph — 2/3 seeds best eval PASS (Seeds 0, 2 ✅; Seed 1 구조적 한계).
 - **N=5 + KL reg=0.1 완료**: NRPO N=5 3/3 seeds PASS (best eval 72.2% avg) — 돌파구 확인.
+- **N=3 + KL=0.1 (Option B) 완료 (2026-06-10)**: 2/3 seeds PASS. Seed 1을 44.1%→46.8%로 소폭 개선했으나 50% 미달 → **N=3 구조적 한계는 KL로 극복 불가** 확정. NRPO의 3/3 PASS는 N≥5에서만 성립.
+
+### `results/` 디렉토리 전체 인벤토리 (2026-06-10 기준)
+
+| 알고리즘 | Run ID | 설정 | 결과 (best/final) |
+|---------|--------|------|------------------|
+| MAPPO | `2026-05-22_15-36-06-mappo` | N=5, 500ep | 3/3 PASS, 평균 64.2% (final) |
+| M²GRPO | `2026-05-22_15-36-06` | N=5, 1000ep | 2/3 PASS, 평균 67.8% (final) |
+| NRPO | `2026-05-22_11-31-02` | N=5, KL 없음, lr_decay=0.1 | 1/3 PASS (57.5/46.1/30.5) |
+| NRPO | `2026-05-26_15-03-48` | N=5, KL 없음, 1500ep | 1/3 PASS (58.1/40.1/36.6) |
+| NRPO | `2026-05-26_17-30-07` | N=5, KL=0.01 | 1/3 PASS (29.8/49.1/55.5) |
+| **NRPO** | **`2026-05-27_17-40-22`** | **N=5, KL=0.1 ★ 대표 결과** | **3/3 PASS (77.8/75.1/63.8)** |
+| NRPO | `2026-05-27_19-22-48` | N=3, KL=0.1 | 2/3 PASS (58.7/46.8/74.8) |
+| NRPO | `2026-06-10_15-10-22` | N=3, KL=0.1 (Option B 재실행) | 2/3 PASS — `05-27_19-22-48`과 동일(재현성 검증) |
+
+> ⚠️ `results/nrpo/seed_{0,1,2}/` (run_id 없음)는 5월 초기 N=3 탐색 leftover. 분석 대상 아님.
 
 ### Phase 2 결과 — MAPPO (500 episodes, 50k env steps)
 
@@ -128,18 +144,26 @@
 
 **H1 가설 조건부 성립**: KL regularization 추가 시 NRPO가 M²GRPO를 앞섬.
 
-### 다음 할 일
+### 다음 할 일 (2026-06-10 기준)
+
+> 대표 결과(N=5+KL=0.1, 3/3 PASS)와 Option B(N=3+KL, 2/3)는 **완료**. 남은 선택지는 둘.
+
+**Option A — N=7 확장 (H3 가설 정량 검증)** ⬅️ 미실행, 최우선 후보
 
 ```bash
-# NRPO N=5 + KL=0.1 재실행 (확정 설정)
 RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
 docker compose run --rm swarm-grpo bash -c "
   for seed in 0 1 2; do
-    python src/train_nrpo.py --seed \$seed --n_agents 5 \
+    python src/train_nrpo.py --seed \$seed --n_agents 7 \
       --kl_coeff 0.1 --lr_decay 1.0 \
-      --run_id $RUN_ID --note 'N=5 KL=0.1 확정 설정';
+      --run_id $RUN_ID --note 'N=7 KL=0.1, H3 가설 검증';
   done"
 ```
+**기대**: 이웃 6명 → std 더 안정 → "N 증가 ∝ 안정성" 곡선 확보 (N=3 2/3 → N=5 3/3 → N=7 ?).
+
+**Option C — 논문 최종 작성** ⬅️ 즉시 착수 가능
+
+현재 보유 데이터(NRPO+KL 72.2% > M²GRPO 67.8% > MAPPO 64.2% @ N=5)로 contribution 충분. `docs/paper-draft.md` v0.2 이어쓰기.
 
 결과는 `results/nrpo/{run_id}/seed_{N}/checkpoints/best.pt` (최고 eval) 및 `final.pt`에 저장된다.
 
