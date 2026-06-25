@@ -21,3 +21,20 @@ services:
     shm_size: "8gb"    # 병렬 환경(G=10) rollout 시 공유 메모리 확보
     ipc: host
     command: bash
+
+  # ── PDF/LaTeX 컴파일 전용 서비스 (GPU 불필요) ──────────────────────────────
+  # 사용법:
+  #   docker compose run --rm latex bash scripts/compile_latex.sh docs/poster-en
+  #   docker compose run --rm latex bash scripts/compile_latex.sh docs/paper-en
+  latex:
+    build:
+      context: .
+      dockerfile: Dockerfile.latex
+      network: host    # apt-get(texlive) 설치 시 호스트 네트워크 사용
+    image: swarm-grpo-latex:latest
+    container_name: swarm-grpo-latex
+    network_mode: host
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    command: bash

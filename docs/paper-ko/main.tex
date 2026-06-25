@@ -1,0 +1,378 @@
+% NRPO: 군집 편대 제어를 위한 이웃 상대 정책 최적화
+% 한국어 원고 -- KAIA 양식 (kotex 사용)
+% 이미지가 필요한 그림은 자리표시(placeholder) 박스로 두었음; "% [그림 자리표시]" 주석 참고.
+
+\documentclass[nouppercase]{kaia}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{bm}
+\usepackage{kotex}
+
+\title{NRPO: 군집 편대 제어를 위한 이웃 상대 정책 최적화}
+
+\author{First Author}{a}
+\author{Second Author}{a}
+\author{Third Author}{b}
+\affiliation{인공지능학과, 소속기관, 도시, 국가, \{author1, author2\}@email.com}{a}
+\affiliation{로보틱스학과, 소속기관, 도시, 국가, author3@email.com}{b}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+본 논문은 협력적 군집 편대 제어를 위한 크리틱 없는 그룹 상대 정책 최적화 알고리즘인 NRPO(Neighbor-Relative Policy Optimization)를 제안한다. NRPO는 비교 그룹을 병렬 환경 궤적에서 같은 시점의 공간 이웃 에이전트로 재정의하여 스텝 단위의 에이전트 간 기여 배분을 가능하게 한다. 우리는 NRPO 어드밴티지의 분자가 순간 보상 벡터에 적용된 정규화 랜덤워크 그래프 라플라시안과 수학적으로 동치임을 증명하여, 알고리즘을 제어 이론의 합의 동역학과 직접 연결한다. V자 편대 제어에 대한 체계적 실험을 통해, 좋은 정책 품질이 이웃 보상 분산을 붕괴시켜 어드밴티지 신호를 잡음으로 변질시키는 실패 양상인 신호 열화(Signal Degradation)를 규명한다. 우리는 정책의 가우시안 파라미터를 주기적으로 갱신되는 참조 정책 근처에 고정하는 해석적 KL 정규화를 통해 신호 열화를 해소한다. KL 정규화를 적용한 NRPO는 에이전트 5개에서 3개 시드 평균 72.2\%의 편대 오차 감소를 달성하여, 에피소드 단위 기준선(67.8\%) 및 중앙집중 크리틱 기준선(64.2\%)을 능가한다. 이웃 수 훑기($N \in \{3,5,7\}$)는 3/3 견실성이 에이전트 5개에서 나타나 7개에서도 지속되는 한편, 정점 성능은 이웃 4명을 넘으면 포화함을 보인다. 본 연구의 결과는 적절한 정규화가 동반될 때 공간 이웃 비교와 군집 편대 성능 사이에 긍정적 연결이 성립함을 입증한다.
+\end{abstract}
+
+\begin{keywords}
+다중 에이전트 강화학습, 군집 편대 제어, 그룹 상대 정책 최적화, 그래프 라플라시안, KL 정규화
+\end{keywords}
+
+\section{서론}
+군집 편대 제어---다수의 자율 에이전트가 목표 공간 구성을 유지하도록 조율하는 문제---는 다중 로봇 시스템의 핵심이다. 최근 연구는 그룹 상대 정책 최적화(GRPO)\cite{deepseekmath}를 다중 에이전트 제어로 확장한다. M\textsuperscript{2}GRPO\cite{m2grpo}는 명시적 가치 함수 없이 협력적 다중 로봇 과제에 그룹 상대 어드밴티지를 적용한다. 그러나 그 그룹 정의---$G$개 병렬 환경에 걸친 동일 에이전트---는 에이전트 간 공간 관계를 활용하지 못한다. 어드밴티지 신호는 에이전트 $i$가 자기 자신의 과거 평균을 능가했는지만을 측정할 뿐, 에이전트 간 기여 배분을 놓친다.
+
+우리는 비교 그룹을 같은 시점의 공간 이웃 에이전트로 재정의하는 NRPO를 제안한다:
+\begin{equation}
+A^i_{j,t} = \frac{r^i_{j,t} - \mu^{\mathcal{N}(i)}_{j,t}}{\sigma^{\mathcal{N}(i)}_{j,t} + \epsilon}.
+\label{eq:nrpo}
+\end{equation}
+이 정식화는 스텝 단위의 에이전트 간 기여 배분을 가능하게 하며, 우리는 이것이 순간 보상 벡터에 적용된 정규화 랜덤워크 라플라시안 $L_{rw}$과 수학적으로 동치임을 증명하여 NRPO를 편대 제어 이론의 기반인 합의 동역학에 연결한다. 그러나 스텝 단위 이웃 비교는 신호 열화를 야기한다: 편대가 잘 유지될 때 모든 에이전트가 유사한 보상을 받아 $\sigma^{\mathcal{N}(i)} \to 0$이 되고, 어드밴티지 신호가 잡음이 되어 정책 표류를 유발한다.
+
+우리는 신호 열화를 분석하고 이를 해소하기 위한 해석적 KL 정규화를 제안한다. KL 페널티는 정책의 가우시안 표준편차와 평균을 주기적으로 갱신되는 참조 정책 근처에 고정하여 잡음에 의한 표류를 직접 방지한다. KL 정규화($\beta = 0.1$)를 적용하면 $N=5$에서 NRPO는 3개 시드 모두 50\% 편대 오차 감소 기준을 통과하며 평균 72.2\%의 감소를 달성하여, 에피소드 단위 기준선(67.8\%, 3개 중 2개)과 중앙집중 크리틱 기준선(64.2\%, 3개 중 3개)을 모두 능가한다.
+
+\noindent\textbf{기여.}
+\begin{itemize}
+\item 이웃 상대 어드밴티지와 합의 제어 이론을 연결하는 그래프 라플라시안 동치 증명 $r^i - \mu^{\mathcal{N}(i)} = (L_{rw}\bm{r})_i$를 갖춘 NRPO 알고리즘.
+\item 신호 열화: 스텝 단위 이웃 상대 어드밴티지 추정에 고유한 실패 양상의 규명, 수학적 특성화, 그리고 실증적 증거.
+\item 값을 가치 함수 없이 $\sigma$와 $\mu$를 참조 정책 근처에 직접 고정하여 신호 열화를 해소하는 가우시안 정책용 해석적 KL 정규화.
+\item 종합 벤치마크: KL을 적용한 NRPO가 $N=5$에서 72.2\%를 달성하여 에피소드 단위 기준선(67.8\%)과 중앙집중 크리틱 기준선(64.2\%)을 상회.
+\end{itemize}
+
+\section{배경}
+\subsection{Dec-POMDP로서의 V자 편대 제어}
+우리는 V자 편대를 $N$개 에이전트를 갖는 분산 부분관측 마르코프 결정 과정 $\langle \mathcal{S}, \{\mathcal{O}_i\}, \{\mathcal{A}_i\}, \mathcal{T}, \{r_i\}, \gamma \rangle$로 모델링한다. 관측은
+\begin{equation}
+o^i = [\,\text{pos}_i,\ \text{vel}_i,\ \text{goal}_i,\ \{\text{rel\_pos}_{ij}\},\ \{\text{rel\_vel}_{ij}\}\,]
+\end{equation}
+이며 차원은 $6 + 4(N{-}1)$이다. 행동은 연속 힘 $(f_x, f_y) \in [-1,1]^2$이다. 보상은
+\begin{equation}
+r^i_t = -\lambda_1 \lVert p^i_t - p^{i,*}_t \rVert - \lambda_2 \, \mathbb{1}[d_{ij} < d_{\min}]
+\end{equation}
+이며, $p^{i,*}$는 V자 편대 목표이다. 리더의 보상은 추월을 방지하기 위해 팔로워 평균 오차를 사용한다.
+
+\subsection{GRPO와 M\textsuperscript{2}GRPO}
+GRPO\cite{deepseekmath}는 $G$개 롤아웃 그룹에 걸쳐 리턴을 정규화하여 가치 함수를 제거한다. M\textsuperscript{2}GRPO\cite{m2grpo}는 이를 $N$개 에이전트 제어로 확장한다:
+\begin{equation}
+A^i_j = \frac{R^i_j - \bar{R}^i}{\mathrm{Std}_i(R) + \epsilon}, \qquad \bar{R}^i = \frac{1}{G}\sum_{j=1}^G R^i_j.
+\end{equation}
+이 에피소드 단위 어드밴티지는 에이전트 간 관계를 활용하지 못한다. 그룹은 각 에이전트 자신의 $G$개 병렬 궤적일 뿐 공간 이웃이 아니다.
+
+\subsection{그래프 라플라시안과 합의 동역학}
+그래프 $G=(V,E)$에 대해 랜덤워크 라플라시안 $L_{rw} = D^{-1}(D-A)$은 $(L_{rw}\bm{r})_i = r_i - \mu^{\mathcal{N}(i)}$을 만족한다. 합의 동역학 $\dot{\bm{x}} = -L_{rw}\bm{x}$은 각 에이전트를 이웃 평균으로 이끌며, 이는 다중 에이전트 편대 제어의 기초이다\cite{olfatisaber}.
+
+\section{NRPO 알고리즘}
+\subsection{이웃 상대 어드밴티지}
+\begin{equation}
+A^i_{j,t} = \frac{r^i_{j,t} - \mu^{\mathcal{N}(i)}_{j,t}}{\sigma^{\mathcal{N}(i)}_{j,t} + \epsilon}.
+\end{equation}
+표~\ref{tab:group}는 두 알고리즘의 그룹 정의를 대조한다.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+속성 & M\textsuperscript{2}GRPO & NRPO \\
+\hline\hline
+그룹 & $G$개 환경(열) & 이웃(행) \\
+입도 & 에피소드 리턴 & 스텝 보상 \\
+기준선 & 자기-시간 평균 & 공간 평균 \\
+크리틱 & 없음 & 없음 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{그룹 정의: M\textsuperscript{2}GRPO는 에이전트를 자신의 $G$개 병렬 환경(열 방향)과 비교하고, NRPO는 같은 스텝의 공간 이웃(행 방향)과 비교한다.}
+\label{tab:group}
+\end{table}
+
+\subsection{그래프 라플라시안 동치}
+\noindent\textbf{명제.} 가중치 없는 무방향 그래프에 대해
+\begin{equation}
+r^i_{j,t} - \mu^{\mathcal{N}(i)}_{j,t} = (L_{rw}\,\bm{r}_{j,t})_i.
+\end{equation}
+\noindent\textbf{증명.} $L_{rw} = I - D^{-1}A$로부터 직접:
+\begin{equation}
+(L_{rw}\,\bm{r})_i = r_i + \sum_{k \in \mathcal{N}(i)} \left( -\frac{1}{d_i} \right) r_k = r_i - \mu^{\mathcal{N}(i)}. \qquad \square
+\end{equation}
+\noindent\textbf{따름정리.} NRPO의 학습 신호는 합의 잔차 $\dot{x}_i = -(x_i - \mu^{\mathcal{N}(i)}_x)$과 구조적으로 동일하다. NRPO는 에이전트 $i$가 공간 이웃을 능가하는 정도에 비례하여 강화하며, 이는 정확히 편대 합의를 이끄는 신호이다.
+
+\subsection{PPO-Clip 목적함수}
+\begin{equation}
+L_i(\theta) = \mathbb{E}_{j,t}\!\left[ \min\!\left( \rho^i_{j,t} A^i_{j,t},\ \mathrm{clip}(\rho^i_{j,t}, 1\pm\epsilon_c) A^i_{j,t} \right) \right],
+\end{equation}
+여기서 $\rho^i_{j,t} = \pi_\theta(a^i_{j,t}\mid o^i_{j,t}) / \pi_{\theta_\text{old}}(a^i_{j,t}\mid o^i_{j,t})$이다.
+
+\subsection{해석적 가우시안 KL 정규화}
+신호 열화(\ref{sec:sd}절)를 해소하기 위해, 현재 정책과 주기적으로 갱신되는 참조 정책 사이에 해석적 KL 페널티를 추가한다:
+\begin{equation}
+\mathcal{L}_\text{KL}(\theta) = \mathrm{KL}\!\left( \mathcal{N}(\mu_\theta(s), \sigma_\theta) \,\Vert\, \mathcal{N}(\mu_\text{ref}(s), \sigma_\text{ref}) \right).
+\end{equation}
+대각 가우시안 정책에 대해 이는 로그 표준편차 고정 항과 평균 고정 항으로 해석적으로 분해된다:
+\begin{align}
+\mathcal{L}_\sigma &= \frac{1}{D}\sum_{d}\frac{1}{2}\!\left( e^{2\delta_d} - 1 - 2\delta_d \right), \\
+\mathcal{L}_\mu &= \frac{1}{|B|}\sum_{s \in B}\frac{\lVert \mu_\theta(s) - \mu_\text{ref}(s) \rVert^2}{2\sigma_\text{ref}^2},
+\end{align}
+여기서 $\delta_d = \log\sigma_{\theta,d} - \log\sigma_{\text{ref},d}$이고 $B$는 현재 미니배치이다. 표본 기반 KL 근사는 행동 정책 하의 기댓값에서 $\log\sigma$에 대한 기울기가 0인 반면, 해석적 $\mathcal{L}_\sigma$는 항상 $\sigma_\theta \to \sigma_\text{ref}$로 끌어당기는 기울기 $e^{2\delta}-1$을 갖는다(부록). 매 $K$ 에피소드마다 $\pi_\text{ref} \leftarrow \pi_\theta$로 갱신한다. 전체 손실은
+\begin{equation}
+\mathcal{L}(\theta) = \mathcal{L}_\text{PPO} + \beta\,(\mathcal{L}_\sigma + \mathcal{L}_\mu).
+\end{equation}
+
+\subsection{구현}
+액터는 크리틱이 없는 공유 MLP(은닉 $=64$, 2층, 직교 초기화, $\sigma_0 = 0.61$)이다. 어드밴티지 클리핑은 $\sigma^{\mathcal{N}(i)} \approx 0$일 때 폭발을 방지하기 위해 $\text{adv\_clip}=5.0$을 사용한다. KL 계수는 $\beta = 0.1$이고 참조 정책은 매 $K=50$ 에피소드마다 갱신한다. 학습률은 $3\times10^{-4}$로 감쇠 없이 사용하며, $G=10$개 병렬 환경을 사용한다.
+
+% [그림 자리표시 -- 알고리즘 도식]
+% M2GRPO 열 방향 그룹(한 에이전트가 G개 환경에 걸침)과 NRPO 행 방향 그룹(한 시점의 공간 이웃)을
+% V자 편대 기하 위에 대조하는 삽화가 필요함.
+\begin{figure}[h]
+\begin{center}
+\fbox{\rule{0pt}{1.6in} \rule{0.9\linewidth}{0pt}}
+\end{center}
+\caption{[자리표시 -- 이미지 추가 필요] V자 편대 기하 위에 도시한 NRPO 이웃 상대 그룹(행 방향)과 M\textsuperscript{2}GRPO 병렬 환경 그룹(열 방향).}
+\label{fig:concept}
+\end{figure}
+
+\section{신호 열화: 분석과 완화}
+\label{sec:sd}
+\subsection{설명}
+신호 열화는 스텝 단위 이웃 상대 어드밴티지 추정에 고유한 실패 양상이다:
+\begin{equation}
+\text{좋은 정책} \Rightarrow r^k_{j,t}\ \text{유사}\ \forall k \in \mathcal{N}(i) \Rightarrow \sigma^{\mathcal{N}(i)}_{j,t} \approx 0 \Rightarrow A^i_{j,t} \to \text{잡음}.
+\end{equation}
+
+\subsection{수학적 조건}
+편대가 오차 $\approx \epsilon_\text{task}$로 유지될 때, $r^i_{j,t} \approx -\lambda_1 \epsilon_\text{task} + \lambda_3 v^i_{x,t}$이다. $\lambda_3 = 0$이면 유사한 편대 품질의 모든 에이전트가 동일한 보상을 가지므로 $\sigma^{\mathcal{N}(i)} \to 0$이 되고 어드밴티지는 $(r^i - \mu)/\epsilon \approx$ 잡음이 된다. 그러면 정책은 무작위 보행을 수행하여 결국 좋은 상태에서 표류한다.
+
+\subsection{기준선과의 대조}
+표~\ref{tab:sd}는 알고리즘별 신호 열화 취약성을 비교한다.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|l|}
+\hline
+알고리즘 & 열화? & 이유 \\
+\hline\hline
+MAPPO & 아니오 & 크리틱이 $\sigma^{\mathcal{N}}$과 무관 \\
+M\textsuperscript{2}GRPO & 아니오 & $G{=}10$ 리턴 분산 유지 \\
+NRPO (KL 없음) & 예 & $\sigma^{\mathcal{N}(i)} \to 0$ \\
+NRPO+KL & 감소 & KL이 $\sigma_\theta$ 고정 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{신호 열화 취약성. 편대가 잘 유지될 때 붕괴하는 것은 스텝 단위 이웃 상대 추정뿐이며, KL 정규화가 이를 완화한다.}
+\label{tab:sd}
+\end{table}
+
+\subsection{실증적 증거}
+$N=3$에서 KL이 없으면 최적 평가 0.250\,m(ep850)가 0.373\,m(ep1000)로 표류하여, 최적 상태 도달 후 18\,cm 퇴행한다. $N=5$에서 KL이 없으면 시드~1이 학습 중반 발산한다(ep450--550: 0.513$\to$1.867\,m). $N=5$에서 KL($\beta=0.1$)을 적용하면 시드~1이 0.213\,m(75.1\%)로 안정 수렴하고, 최적-최종 격차가 0.16\,m에서 0.056\,m로 줄어든다.
+
+\subsection{이웃이 많을수록 도움이 되는 이유}
+$|\mathcal{N}(i)| = 4$($N=5$ 완전 그래프)에서는 $\sigma \to 0$이 되려면 이웃 4명이 동시에 동일한 보상을 가져야 하며, 이는 이웃 2명($N=3$)인 경우보다 훨씬 드물다. 실증적으로 $N=5$는 발산이 0회인 반면 $N=3$은 6회 중 4회 발산했다.
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.92\linewidth]{figs/fig_sd.pdf}
+\end{center}
+\caption{신호 열화. (a) $N=5$ 최적 정책의 결정론적 롤아웃에서, 스텝 단위 편대 오차가 감소함에 따라 평균 이웃 보상 표준편차 $\sigma^{\mathcal{N}(i)}$가 0으로 붕괴하여 어드밴티지 분모가 사라지고 신호가 잡음이 된다. (b) 학습에 따른 평가 편대 오차(3개 시드 평균 $\pm$ 표준편차): KL이 없으면 정책이 더 높은 오차에 머무르나(잔여 표류 격차), $\beta=0.1$은 더 낮은 오차에 도달해 유지한다.}
+\label{fig:sd}
+\end{figure}
+
+\section{실험}
+\subsection{설정}
+환경은 VFormationEnv($T=100$, $10\,\text{m}\times 10\,\text{m}$)이다. 표~\ref{tab:hp}는 주요 하이퍼파라미터와 표본 예산을 나열한다. 평가는 5개 고정 시드에 대해 50 에피소드마다 결정론적 정책을 사용한다. NRPO는 최적 평가, MAPPO와 M\textsuperscript{2}GRPO는 최종 평가로 보고한다. 통과 기준은 편대 오차 50\% 이상 감소이다. 시드는 0, 1, 2이다.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|l|c|}
+\hline
+알고리즘 & 주요 하이퍼파라미터 & 스텝 \\
+\hline\hline
+MAPPO & lr 3e-4/3e-3, GAE $\lambda{=}.95$ & 50k \\
+M\textsuperscript{2}GRPO & lr 1e-3, $G{=}10$, Z점수 & 1{,}000k \\
+NRPO & lr 3e-4, $G{=}10$, clip 5, $\beta{=}.1$ & 1{,}000k \\
+\hline
+\end{tabular}
+\end{center}
+\caption{각 알고리즘의 주요 하이퍼파라미터와 시드당 환경 스텝 예산.}
+\label{tab:hp}
+\end{table}
+
+\subsection{주요 결과}
+표~\ref{tab:n3}과 표~\ref{tab:n5}는 $N=3$과 $N=5$에서의 시드별 편대 오차 감소를 보고한다. $N=5$에서 KL을 적용한 NRPO가 가장 높은 평균 감소를 달성하여 M\textsuperscript{2}GRPO를 4.4\%포인트 능가한다.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+알고리즘 & S0 & S1 & S2 & 평균 & P \\
+\hline\hline
+MAPPO & 83.6 & 62.9 & 77.7 & \textbf{74.7} & 3/3 \\
+M\textsuperscript{2}GRPO & 76.7 & 72.2 & 60.0 & \textbf{69.6} & 3/3 \\
+NRPO (KL 없음) & 60.3 & 44.1 & 57.9 & \textbf{54.1} & 2/3 \\
+NRPO+KL & 58.7 & 46.8 & 74.8 & \textbf{60.1} & 2/3 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{$N=3$에서 3개 시드(S0--S2)의 편대 오차 감소(\%). P는 50\% 기준을 통과한 시드 수이다. $N=3$에서는 이웃 2명이라는 구조적 한계로 어느 NRPO 변형도 3/3에 이르지 못한다.}
+\label{tab:n3}
+\end{table}
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+알고리즘 & S0 & S1 & S2 & 평균 & P \\
+\hline\hline
+MAPPO & 61.1 & 50.6 & 80.9 & \textbf{64.2} & 3/3 \\
+M\textsuperscript{2}GRPO & 75.3 & 80.9 & 47.1 & \textbf{67.8} & 2/3 \\
+NRPO (KL 없음) & 57.5 & 46.1 & 30.5 & \textbf{44.7} & 1/3 \\
+NRPO+KL .01 & 29.8 & 49.1 & 55.5 & \textbf{44.8} & 1/3 \\
+NRPO+KL .1 & \textbf{77.8} & \textbf{75.1} & \textbf{63.8} & \textbf{72.2} & \textbf{3/3} \\
+\hline
+\end{tabular}
+\end{center}
+\caption{$N=5$에서 3개 시드의 편대 오차 감소(\%). KL($\beta=0.1$)을 적용한 NRPO가 최고 평균과 크리틱 없는 방법 중 유일한 3/3 통과를 달성한다.}
+\label{tab:n5}
+\end{table}
+
+\subsection{KL 정규화 제거 실험}
+표~\ref{tab:kl}은 $N=5$에서 KL 계수의 효과를 분리한다. 0.01에서 0.1로의 전환이 결정적이다: $\beta=0.1$에서 시드~1의 학습 중반 발산이 제거되어 KL 없는 46.1\% 대비 75.1\% 감소가 가능해진다.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|c|}
+\hline
+$\beta$ & S0 & S1 & S2 & 평균 & P \\
+\hline\hline
+0.0 & 57.5 & 46.1 & 30.5 & 44.7 & 1/3 \\
+0.01 & 29.8 & 49.1 & 55.5 & 44.8 & 1/3 \\
+\textbf{0.1} & \textbf{77.8} & \textbf{75.1} & \textbf{63.8} & \textbf{72.2} & \textbf{3/3} \\
+\hline
+\end{tabular}
+\end{center}
+\caption{$N=5$에서의 KL 계수 제거 실험. 해석적 로그 표준편차 항의 복원력이 표류를 억제할 만큼 충분히 강해지는 것은 $\beta=0.1$에서이다.}
+\label{tab:kl}
+\end{table}
+
+\subsection{학습 동역학}
+표~\ref{tab:entropy}는 정책 특화 속도의 척도로서 1000 에피소드에 걸친 엔트로피 감소를 보고한다. KL 정규화는 거의 정체된 학습(KL 없음)과 빠른 에피소드 단위 기준선 사이의 간극을 메워, 불안정 없이 의미 있게 학습한다.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+알고리즘 & $N$ & 엔트로피 $\Delta$ \\
+\hline\hline
+M\textsuperscript{2}GRPO & 5 & 1.10 \\
+NRPO+KL ($\beta{=}.1$) & 5 & 0.28 \\
+NRPO (KL 없음) & 5 & 0.08 \\
+NRPO $N{=}3$ (최악) & 3 & $>2$ (붕괴) \\
+\hline
+\end{tabular}
+\end{center}
+\caption{1000 에피소드에 걸친 엔트로피 감소. 에피소드 단위 기준선이 가장 빠르게 특화하고, KL 없는 NRPO는 거의 정체하며, KL은 $N=3$의 치명적 붕괴를 피하면서 의미 있는 학습을 복원한다.}
+\label{tab:entropy}
+\end{table}
+
+\subsection{표본 효율}
+동일한 50k 스텝 예산에서 중앙집중 크리틱 기준선은 $N=5$에서 64.2\%에 이르는 반면, 크리틱 없는 방법들은 수렴하지 못했다(KL을 적용한 NRPO는 약 10\%). NRPO는 스텝 단위 기여 배분이 누적 이득을 제공하는 1000k 스텝 영역을 위해 설계되었으며, 동일 총예산에서 KL을 적용한 NRPO가 에피소드 단위 기준선보다 높은 최적 평가를 달성한다.
+
+\subsection{이웃 수와 안정성}
+표~\ref{tab:nsize}는 가설~H3, 즉 더 큰 공간 이웃이 이웃 상대 어드밴티지를 안정화한다는 가설을 검증하기 위해 $\beta=0.1$ 고정 하에 이웃 수 $N \in \{3, 5, 7\}$을 훑는다. 통과 시드 2개에서 3개로의 전환은 $N=5$에서 나타나 $N=7$에서도 지속되며(시드별 최적 감소 76.6, 58.9, 64.4\%), 이웃 4명 이상이면 기준을 견실하게 통과하는 반면 $N=3$의 이웃 2명 경우는 그렇지 못함을 확인한다. 그러나 정점 성능은 단조 증가하지 않는다: 평균 최적 감소는 $N=5$(72.2\%)에서 포화하고 $N=7$(66.6\%)에서 오히려 소폭 낮아진다. 더 큰 이웃은 합의에 더 빨리 도달하여($N=7$은 ep300--700, $N=5$는 ep450--650에서 최적 평가), 신호 열화의 개시를 앞당기고 최적-최종 격차를 넓힌다: 평균 최종 평가 감소는 $N=5$의 약 61\%에서 $N=7$의 38.8\%로 떨어진다.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+$N$ & 이웃 수 & 평균 최적 & 최저 시드 & P \\
+\hline\hline
+3 & 2 & 60.1 & 46.8 & 2/3 \\
+\textbf{5} & 4 & \textbf{72.2} & \textbf{63.8} & \textbf{3/3} \\
+7 & 6 & 66.6 & 58.9 & 3/3 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{$\beta=0.1$에서의 이웃 수 훑기(최적 평가 감소, \%). 2/3에서 3/3으로의 견실성 전환은 $N=5$에서 나타나 $N=7$에서도 지속되며, 정점 성능은 이웃 4명을 넘으면 포화한다.}
+\label{tab:nsize}
+\end{table}
+
+\begin{figure*}[t]
+\begin{center}
+\includegraphics[width=0.96\linewidth]{figs/fig_nsize.pdf}
+\end{center}
+\caption{$\beta=0.1$에서의 이웃 수 훑기. (a) $N \in \{3,5,7\}$에 대한 평균 및 최저 최적 평가 감소: 3/3 통과 영역(음영)은 $N=5$에서 시작해 $N=7$까지 지속되며, 정점 품질은 이웃 4명을 넘으면 포화한다. (b) 평균 최적 대 평균 최종 감소: 더 큰 이웃이 합의에 더 일찍 도달하면서 최적-최종 표류 격차가 $N=7$에서 급격히(28\%포인트) 넓어진다.}
+\label{fig:nsize}
+\end{figure*}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=\linewidth]{figs/fig_curves.pdf}
+\end{center}
+\caption{학습 에피소드 대 평가 편대 오차($N=5$, 3개 시드 평균 $\pm$ 표준편차): KL을 적용한 NRPO($\beta=0.1$), M\textsuperscript{2}GRPO, MAPPO(50k 스텝 예산, 에피소드 500에서 종료). 삽입 그래프: KL 제거 실험($\beta \in \{0, 0.01, 0.1\}$); $\beta=0.1$만이 낮고 안정적인 오차로 수렴한다.}
+\label{fig:curves}
+\end{figure}
+
+\section{분석과 논의}
+\subsection{KL 정규화가 신호 열화를 해소하는 이유}
+신호 열화는 $\sigma^{\mathcal{N}(i)} \to 0$이 어드밴티지를 잡음으로 만들어 무작위 갱신을 유발할 때 발생한다. 해석적 KL 페널티는 복원 기울기 $\partial \mathcal{L}_\sigma / \partial \log\sigma_{\theta,d} = e^{2\delta_d} - 1$을 가진다: 잡음이 $\sigma_\theta$를 $\sigma_\text{ref}$ 아래로 밀면 기울기가 이를 되돌린다. 이는 안정적 고정점이며, 참조와 무관하게 $\sigma$를 위로만 밀어 정밀한 편대 제어를 불안정하게 만드는 엔트로피 정규화와 대조된다.
+
+\subsection{NRPO+KL 대 M\textsuperscript{2}GRPO}
+$N=5$, 1000k 스텝에서 KL을 적용한 NRPO는 에피소드 단위 기준선(67.8\% 최종)보다 높은 정점(72.2\% 최적)에 도달하며, 기준선은 최종 시점에서 수렴을 약간 더 잘 유지한다. KL을 적용한 NRPO의 잔여 최적-최종 격차(10.6\%포인트)는 남은 신호 열화를 반영하나, KL 없는 격차(18\%포인트 이상)보다 크게 개선되었다. 이는 적응적 KL 스케줄링을 향후 과제로 동기화한다.
+
+\subsection{공간 이웃 비교가 도움이 되는 이유}
+팔로워~1이 제 위치에 도달했지만 팔로워~2가 뒤처질 때, 에피소드 단위 기준선은 둘의 기여를 구별하지 못하는 반면, NRPO의 어드밴티지 $A^1 \propto (r^1 - \text{mean}(r^0, r^2)) > 0$은 팔로워~1을 명시적으로 인정한다. 스텝 단위 정밀도는 KL이 잡음 누적을 방지할 때 비로소 실현된다.
+
+\subsection{이웃 수의 효과 (H3)}
+표~\ref{tab:nsize}의 이웃 수 훑기는 중요한 단서와 함께 H3을 뒷받침한다. $N=5$의 더 큰 이웃은 신호 열화 빈도를 낮추어 KL 정규화를 더 효과적으로 만든다: 교정해야 할 잡음 유발 기울기 폭발이 적어 KL이 점진적 표류 문제에 집중할 수 있고, 이로써 3/3 통과가 달성된다. KL이 있어도 $N=3$에서 시드~1이 지속적으로 실패하는 것은, 리더 보상이 팔로워 평균 오차와 같아 비교를 왜곡하는 이웃 2명 경우의 구조적 한계를 나타낸다. $N=7$으로의 확장은 이 3/3 견실성이 $N=5$만의 우연이 아님을 확인한다: 이웃 6명에서도 모든 시드가 다시 기준을 통과한다. 다만 이웃을 추가함으로써 얻는 이득은 정점 품질의 향상이 아니라 통과의 견실성이다---평균 최적 감소는 $N=5$를 넘어 개선되지 않는다. 우리는 이 포화를 상충하는 효과로 설명한다: 더 큰 이웃은 편대 합의에 더 빨리 도달하므로 이웃 보상 분산이 더 일찍 붕괴하고 신호 열화가 더 일찍 시작되어, 정점 자체는 견실하게 유지되더라도 최적-최종 표류가 커진다. 따라서 H3은 안정성(시드가 통과할 확률)에 대해서는 성립하지만 단조 성능에 대해서는 성립하지 않으며, 이는 적응적이고 이웃 수를 인지하는 KL 스케줄링을 향후 과제로 동기화한다.
+
+\section{관련 연구}
+\textbf{다중 에이전트 강화학습.} MAPPO\cite{mappo}는 중앙집중 크리틱으로 강한 협력 성과를 달성하고, MADDPG\cite{maddpg}는 연속 행동에 중앙집중 학습-분산 실행을 사용하며, COMA\cite{coma}는 기여 배분을 위한 반사실적 기준선을 도입하고, QMIX\cite{qmix}는 결합 가치 함수를 분해한다. \textbf{GRPO와 확장.} DeepSeekMath\cite{deepseekmath}는 언어 모델 정렬을 위한 GRPO를 도입하고, M\textsuperscript{2}GRPO\cite{m2grpo}는 다중 로봇 제어에 처음 적용한 사례이다. NRPO는 그 에이전트 간 비교 부재를 해결한다. \textbf{기여 배분.} 차분 보상\cite{difference}과 반사실적 기준선은 개별 기여를 측정하며, NRPO는 합의 동역학에 연결된 공간적·그래프 구조적 대안을 제공한다. \textbf{편대 제어.} 고전적 합의\cite{olfatisaber}와 무리 짓기\cite{reynolds}는 그래프 라플라시안 동역학을 사용하고, 학습 기반 무리 짓기\cite{vasarhelyi}는 진화적 최적화를 사용한다. NRPO는 GRPO 기반 강화학습과 라플라시안 합의 사이의 직접적 동치를 확립한다. \textbf{KL 정규화.} PPO\cite{ppo}는 클립 기반 신뢰 영역을 사용하고 RLHF\cite{summarize}는 참조 정책에 대한 KL 페널티를 사용한다. 우리의 해석적 가우시안 KL은 $\log\sigma$에 대한 표본 기반 KL의 비효과성에서 동기를 얻는다.
+
+\section{결론}
+우리는 군집 편대 제어를 위한 해석적 KL 정규화를 갖춘 NRPO를 제안하여, 이웃 상대 어드밴티지와 합의 제어 사이의 그래프 라플라시안 동치를 확립하고, 스텝 단위 이웃 비교의 실패 양상으로서 신호 열화를 규명하며, 표본 기반 KL이 제공하지 못하는 복원력을 제공하는 해석적 가우시안 KL 페널티로 이를 해소했다. KL을 적용한 NRPO는 $N=5$에서 평균 72.2\% 감소(3/3 시드)를 달성하여 M\textsuperscript{2}GRPO(67.8\%, 2/3)와 MAPPO(64.2\%, 3/3)를 능가한다. 이웃 수 훑기는 3/3 견실성이 $N=5$에서 나타나 $N=7$(66.6\%, 3/3)에서도 지속됨을 확인하는 한편, 정점 품질은 이웃 4명을 넘으면 포화하고 더 큰 이웃이 합의에 더 빨리 도달하면서 수렴 후 표류가 커진다. 한계로는 중앙집중 크리틱 기준선보다 낮은 초기 학습 표본 효율, 이웃 수가 커질수록 넓어지는 잔여 최적-최종 격차, 그리고 덜 안정적인 $N=3$ 결과가 있다. 향후 과제로는 적응적이고 이웃 수를 인지하는 KL 스케줄링, 피들러 값과 수렴 속도의 연관 분석, 역할 기반 이웃 설계, 그리고 3차원 및 실세계 배치로의 확장이 있다.
+
+\appendix
+\section{부록: 표본 기반 KL이 log-sigma에 실패하는 이유}
+가우시안 정책 $\pi_\theta = \mathcal{N}(\mu_\theta(s), \sigma_\theta)$에 대해 표본 기반 KL 기울기는
+\begin{equation}
+\frac{\partial}{\partial\log\sigma_\theta} \mathbb{E}_{\pi_\text{old}}\!\left[ \log\pi_\theta(a\mid s) \right] = \mathbb{E}_{\pi_\text{old}}\!\left[ \frac{(a-\mu_\theta)^2}{\sigma_\theta^2} - 1 \right]
+\end{equation}
+이다. $\pi_\text{old} \approx \pi_\theta$일 때 $\mathbb{E}[(a-\mu)^2/\sigma^2] \approx 1$이므로 $\beta$와 무관하게 기울기가 약 0이다. 해석적 기울기 $\partial\mathcal{L}_\sigma/\partial\log\sigma_\theta = e^{2\delta} - 1$은 $\sigma_\theta \neq \sigma_\text{ref}$인 한 항상 0이 아니어서 신뢰할 수 있는 복원력을 제공한다. $\square$
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\newpage
+\onecolumn
+\begin{center}
+\section*{논문 요약}
+\setcounter{subsection}{0}
+\end{center}
+\noindent\fbox{
+\parbox{\textwidth}{
+\begin{quote}
+\subsection{문제 설정}
+협력적 군집 편대 제어(V자 편대)를 $N$개 에이전트가 목표 공간 오프셋을 유지해야 하는 Dec-POMDP로 모델링한다. M\textsuperscript{2}GRPO와 같은 크리틱 없는 그룹 상대 방법은 각 에이전트를 자신의 병렬 환경 궤적과만 비교하여 에이전트 간 공간 구조를 무시하고 에피소드 단위 기여만을 제공한다.
+\vspace{0.5\baselineskip}
+\subsection{독창성}
+NRPO는 비교 그룹을 같은 시점의 공간 이웃으로 재정의하여 스텝 단위의 에이전트 간 기여 배분을 산출한다. 우리는 그 결과 어드밴티지 분자가 보상 벡터에 적용된 랜덤워크 그래프 라플라시안과 같음을 증명하여 GRPO를 합의 제어에 연결한다. 또한 정책이 개선됨에 따라 이웃 보상 분산이 붕괴하는 실패 양상인 신호 열화를 규명·특성화한다.
+\vspace{0.5\baselineskip}
+\subsection{알고리즘}
+NRPO는 이웃 상대 어드밴티지에 대한 PPO-clip 목적함수를 갖는 크리틱 없는 공유 가우시안 MLP 정책, 수치 안정을 위한 어드밴티지 클리핑, 그리고 표본 기반 KL에 없는 복원력을 제공하는 해석적 가우시안 KL 페널티(주기적으로 갱신되는 참조에 대한 로그 표준편차 및 평균 고정)를 사용한다.
+\vspace{0.5\baselineskip}
+\subsection{실험}
+$N=5$ V자 편대에서 3개 시드에 걸쳐 KL($\beta=0.1$)을 적용한 NRPO는 평균 72.2\% 편대 오차 감소(3/3 통과)를 달성하여 M\textsuperscript{2}GRPO(67.8\%, 2/3)와 MAPPO(64.2\%, 3/3)를 능가한다. KL 제거 실험은 $\beta=0.1$이 결정적임을 보이고, 이웃 수 훑기($N \in \{3,5,7\}$)는 3/3 견실성이 $N=5$에서 나타나 $N=7$(66.6\%)에서도 지속되는 한편 정점 품질은 이웃 4명을 넘으면 포화하고 더 큰 이웃이 더 일찍 표류함을 보인다.
+\vspace{0.5\baselineskip}
+\end{quote}
+}
+}
+\thispagestyle{empty}
+\end{document}

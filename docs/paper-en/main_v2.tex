@@ -1,0 +1,388 @@
+% NRPO: Neighbor-Relative Policy Optimization for Swarm Formation Control
+% English manuscript -- KAIA proceedings format
+% Figures requiring images are left as placeholder boxes; see "% [FIGURE PLACEHOLDER]" notes.
+
+\documentclass[nouppercase]{kaia}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{bm}
+\usepackage{tikz}
+\usetikzlibrary{matrix,fit,backgrounds,positioning,arrows.meta,decorations.pathreplacing,calc}
+% (dblfloatfix removed: conflicts with kaia.cls's fix2col; float placement handled by the fractions below)
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\dblfloatpagefraction}{0.7}
+\renewcommand{\textfraction}{0.08}
+
+\title{NRPO: Neighbor-Relative Policy Optimization for Swarm Formation Control}
+
+\author{First Author}{a}
+\author{Second Author}{a}
+\author{Third Author}{b}
+\affiliation{Department of Artificial Intelligence, Affiliation, City, Country, \{author1, author2\}@email.com}{a}
+\affiliation{Department of Robotics, Affiliation, City, Country, author3@email.com}{b}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We study critic-free group-relative policy optimization for cooperative swarm formation control. We present NRPO (Neighbor-Relative Policy Optimization), which redefines the comparison group from parallel-environment trajectories to spatial neighbors at the same timestep, enabling step-level cross-agent credit, and prove that its advantage numerator equals the normalized random-walk graph Laplacian applied to the instantaneous reward vector, connecting it to consensus dynamics. Our central finding is Signal Degradation, a failure mode of any group-relative estimator that normalizes by a within-group reward statistic: as the policy improves the within-group variance collapses, and the z-score advantage rescales residual noise into a full-scale signal that drives policy drift; step-level neighbor comparison is its sharpest instance. On matched footing this appears as a best-to-final drift of 10.7 points for NRPO versus 4.6--5.2 for the centralized-critic and episode-level baselines---a direct quantitative signature. We mitigate it with an analytical Gaussian KL regularizer that anchors the policy's log-standard-deviation and mean to a periodically updated reference, supplying a restoring force that sample-based KL lacks: at $\beta=0.1$ it roughly halves the drift (20.0 to 10.7 points) and raises the best reduction from 44.9 to 72.2 percent, recovering parity with---but not surpassing---the episode-level baseline (73.0 percent) in the critic-free regime. We position spatial neighbor comparison not as a benchmark winner but as a lens on how step-level group-relative credit fails and how analytical KL restores it.
+\end{abstract}
+
+\begin{keywords}
+Multi-agent Reinforcement Learning, Swarm Formation Control, Group Relative Policy Optimization, Graph Laplacian, KL Regularization
+\end{keywords}
+
+\section{Introduction}
+Swarm formation control---coordinating multiple autonomous agents to maintain target spatial configurations---is fundamental to multi-robot systems. Recent work extends Group Relative Policy Optimization (GRPO) \cite{deepseekmath} to multi-agent control: M\textsuperscript{2}GRPO \cite{m2grpo} applies group-relative advantage to cooperative multi-robot tasks without an explicit value function. However, its group definition---the same agent across $G$ parallel environments---does not leverage inter-agent spatial relationships. The advantage signal measures only whether agent $i$ outperformed its own historical average, missing cross-agent credit assignment.
+
+We propose NRPO, which redefines the comparison group as spatial neighbors at the same timestep:
+\begin{equation}
+A^i_{j,t} = \frac{r^i_{j,t} - \mu^{\mathcal{N}(i)}_{j,t}}{\sigma^{\mathcal{N}(i)}_{j,t} + \epsilon}.
+\label{eq:nrpo}
+\end{equation}
+This formulation enables step-level cross-agent credit assignment, and we prove that its \emph{numerator} equals the normalized random-walk Laplacian $L_{rw}$ applied to the instantaneous reward vector---the same form as a local consensus residual---connecting NRPO to the consensus dynamics underlying formation control theory. However, step-level neighbor comparison introduces Signal Degradation: when the formation is well maintained, all agents receive similar rewards, causing $\sigma^{\mathcal{N}(i)} \to 0$ so that the z-score normalization rescales noise-level reward differences into a full-scale advantage, inducing policy drift.
+
+We analyze Signal Degradation and propose analytical KL regularization to address it: a penalty anchoring the policy's Gaussian standard deviation and mean to a periodically updated reference, supplying a restoring force against noise-induced drift. On a single matched footing (Section~\ref{sec:results}), the unmitigated failure mode is clear---without KL, NRPO at $N=5$ reaches only 44.9 percent best reduction and drifts 20.0 points---while $\beta=0.1$ halves that drift to 10.7 points and lifts the best reduction to 72.2 percent, on par with the episode-level baseline (73.0 percent) in the critic-free regime. We emphasize that NRPO does not surpass that baseline on matched footing; its larger residual drift is precisely the signature of the Signal Degradation we characterize.
+
+\noindent\textbf{Contributions.}
+\begin{itemize}
+\item \textbf{Signal Degradation}: identifying, characterizing, and empirically demonstrating a failure mode of group-relative advantage estimation---arising whenever the normalizing within-group variance collapses near convergence---of which step-level neighbor comparison is the cleanest instance; on matched footing, a best-to-final drift of 10.7 points for NRPO versus 4.6--5.2 for the baselines.
+\item \textbf{Analytical Gaussian KL regularization} for critic-free group-relative policies, anchoring $\sigma$ and $\mu$ to a reference with a restoring force sample-based KL provably lacks---the one advantage that survives matched-footing evaluation: it halves the drift (20.0 to 10.7 points) and lifts the best reduction from 44.9 to 72.2 percent.
+\item An \textbf{NRPO algorithm} with a graph Laplacian equivalence proof $r^i - \mu^{\mathcal{N}(i)} = (L_{rw}\bm{r})_i$ connecting the neighbor-relative numerator to consensus control, motivating sparse-graph extensions where the Fiedler value governs convergence.
+\item A \textbf{matched-footing comparison} on V-formation showing NRPO+KL competitive with the episode-level baseline among critic-free methods (72.2 vs.\ 73.0 percent best) without surpassing it, plus a KL ablation and neighborhood-size scan.
+\end{itemize}
+
+\section{Background}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  agent/.style={circle, draw=black, fill=blue!12, minimum size=6.5mm, inner sep=0pt},
+  leader/.style={circle, draw=black, fill=red!18, minimum size=6.5mm, inner sep=0pt},
+  nbredge/.style={orange!85!black, very thick},
+  glab/.style={align=center, font=\footnotesize}]
+
+% =================== Panel (a): grouping in the reward tensor ===================
+\matrix (M) [matrix of math nodes,
+   nodes={draw=gray!55, minimum size=7mm, anchor=center, inner sep=1pt},
+   column sep=-\pgflinewidth, row sep=-\pgflinewidth]
+{
+  r^{1}_{1} & r^{2}_{1} & \cdots & r^{N}_{1} \\
+  r^{1}_{2} & r^{2}_{2} & \cdots & r^{N}_{2} \\
+  \vdots & \vdots & \ddots & \vdots \\
+  r^{1}_{G} & r^{2}_{G} & \cdots & r^{N}_{G} \\
+};
+\begin{scope}[on background layer]
+  \node[fill=blue!16, inner sep=0pt, fit=(M-1-2)(M-4-2)] {};   % column = M2GRPO
+  \node[fill=orange!24, inner sep=0pt, fit=(M-2-1)(M-2-4)] {}; % row = NRPO
+\end{scope}
+% axis labels
+\node[above=2.5mm of M.north, anchor=south] {agents $i=1\dots N\;\rightarrow$};
+\node[rotate=90, anchor=south] at ([xshift=-3mm]M.west) {worlds / steps $\;\downarrow$};
+% group annotations
+\node[blue!55!black, glab, below=2mm of M-4-2, anchor=north]
+  {\textbf{M$^2$GRPO} (column)\\ one agent, all $G$ worlds\\ \emph{episode-level, no cross-agent}};
+\node[orange!72!black, glab, right=2mm of M-2-4, anchor=west]
+  {\textbf{NRPO} (row)\\ spatial neighbors,\\ same step\\ \emph{step-level,}\\ \emph{cross-agent}};
+\node[anchor=north, font=\small] at ([yshift=-15mm]M.south) {(a) Comparison group in the reward tensor};
+
+% =================== Panel (b): V-formation geometry ===================
+\begin{scope}[shift={(9.3,-1.0)}]
+  % faded parallel worlds behind (M2GRPO axis)
+  \foreach \dx/\dy/\op in {0.55/0.40/25, 0.30/0.20/45}{
+    \begin{scope}[shift={(\dx,\dy)}, opacity=\op/100]
+      \draw[gray, thick] (0,0)--(-1.15,0.82)--(-2.3,1.64);
+      \draw[gray, thick] (0,0)--(-1.15,-0.82)--(-2.3,-1.64);
+      \foreach \p in {(0,0),(-1.15,0.82),(-2.3,1.64),(-1.15,-0.82),(-2.3,-1.64)}
+        \fill[gray!40] \p circle (2.6mm);
+    \end{scope}}
+  % front (instant t) formation
+  \node[leader] (a0) at (0,0) {\scriptsize $0$};
+  \node[agent]  (a1) at (-1.15,0.82) {\scriptsize $1$};
+  \node[agent]  (a2) at (-2.3,1.64) {\scriptsize $3$};
+  \node[agent]  (a3) at (-1.15,-0.82) {\scriptsize $2$};
+  \node[agent]  (a4) at (-2.3,-1.64) {\scriptsize $4$};
+  % neighbor (full-graph) edges = NRPO group at instant t
+  \draw[nbredge] (a0)--(a1) (a1)--(a2) (a0)--(a3) (a3)--(a4)
+                 (a0)--(a2) (a0)--(a4) (a1)--(a3);
+  % brace for parallel worlds
+  \draw[decorate, decoration={brace, amplitude=4pt}, blue!55!black]
+       (0.75,0.70) -- (0.18,0.12) node[midway, above right=0pt and 1pt, blue!55!black]{$\times\,G$};
+  \node[orange!72!black, font=\footnotesize] at (-1.3,2.45) {NRPO group: neighbors at instant $t$};
+  \node[blue!55!black, font=\footnotesize] at (1.05,-1.25) {M$^2$GRPO: same agent across worlds};
+  \node[anchor=north, font=\small] at (-1.0,-2.65) {(b) V-formation: what ``row = neighbors'' means};
+\end{scope}
+\end{tikzpicture}
+\caption{Comparison-group structure of NRPO versus M\textsuperscript{2}GRPO. (a) In the reward tensor (agents $\times$ parallel worlds/steps), M\textsuperscript{2}GRPO normalizes \emph{column-wise} (one agent's episode returns across $G$ worlds), giving an episode-level advantage with no inter-agent comparison; NRPO normalizes \emph{row-wise} (spatial neighbors at the same timestep), giving a step-level, cross-agent advantage. (b) On the V-formation, an NRPO row corresponds to physically neighboring agents at one instant $t$ (orange edges), whereas the M\textsuperscript{2}GRPO column corresponds to the same agent replicated across $G$ parallel worlds.}
+\label{fig:concept}
+\end{figure*}
+\subsection{V-Formation Control as a Dec-POMDP}
+We model V-formation as a decentralized partially observable Markov decision process $\langle \mathcal{S}, \{\mathcal{O}_i\}, \{\mathcal{A}_i\}, \mathcal{T}, \{r_i\}, \gamma \rangle$ with $N$ agents. Throughout, $N$ is the number of agents, $\mathcal{N}(i)$ the spatial-neighbor set of agent $i$, and $d_i = |\mathcal{N}(i)|$ the neighbor degree (equal to $N{-}1$ under the complete graph used here); $G$ is the number of parallel environments and $T$ the episode horizon. The observation is
+\begin{equation}
+o^i = [\,\text{pos}_i,\ \text{vel}_i,\ \text{goal}_i,\ \{\text{rel\_pos}_{ij}\},\ \{\text{rel\_vel}_{ij}\}\,],
+\end{equation}
+of dimension $6 + 4(N{-}1)$. The action is a continuous force $(f_x, f_y) \in [-1,1]^2$. The reward is
+\begin{equation}
+r^i_t = -\lambda_1 \lVert p^i_t - p^{i,*}_t \rVert - \lambda_2 \, \mathbb{1}[d_{ij} < d_{\min}],
+\end{equation}
+where $p^{i,*}$ is the V-formation target. The leader's reward uses mean follower error to prevent outpacing.
+
+\subsection{GRPO and M\textsuperscript{2}GRPO}
+GRPO \cite{deepseekmath} eliminates the value function by normalizing returns across a group of $G$ rollouts. M\textsuperscript{2}GRPO \cite{m2grpo} extends this to $N$-agent control:
+\begin{equation}
+A^i_j = \frac{R^i_j - \bar{R}^i}{\mathrm{Std}_i(R) + \epsilon}, \qquad \bar{R}^i = \frac{1}{G}\sum_{j=1}^G R^i_j.
+\end{equation}
+This episode-level advantage does not leverage inter-agent relationships: the group is each agent's own $G$ parallel trajectories, not its spatial neighbors.
+
+\subsection{Graph Laplacian and Consensus Dynamics}
+For a graph $G=(V,E)$, the random-walk Laplacian $L_{rw} = D^{-1}(D-A)$ satisfies $(L_{rw}\bm{r})_i = r_i - \mu^{\mathcal{N}(i)}$. Consensus dynamics $\dot{\bm{x}} = -L_{rw}\bm{x}$ drive each agent toward its neighborhood mean, the foundation of multi-agent formation control \cite{olfatisaber}.
+
+\section{NRPO Algorithm}
+\subsection{Neighbor-Relative Advantage}
+\begin{equation}
+A^i_{j,t} = \frac{r^i_{j,t} - \mu^{\mathcal{N}(i)}_{j,t}}{\sigma^{\mathcal{N}(i)}_{j,t} + \epsilon}.
+\end{equation}
+Table~\ref{tab:group} and Figure~\ref{fig:concept} contrast the group definitions of the two algorithms.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+Property & M\textsuperscript{2}GRPO & NRPO \\
+\hline\hline
+Group & $G$ envs (col.) & neighbors (row) \\
+Granularity & episode return & step reward \\
+Baseline & self-temporal & spatial mean \\
+Critic & none & none \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Group definitions: M\textsuperscript{2}GRPO compares an agent against its own $G$ parallel environments (column direction); NRPO compares an agent against its spatial neighbors at the same step (row direction).}
+\label{tab:group}
+\end{table}
+
+\subsection{Graph Laplacian Equivalence}
+\noindent\textbf{Proposition.} For an unweighted undirected graph,
+\begin{equation}
+r^i_{j,t} - \mu^{\mathcal{N}(i)}_{j,t} = (L_{rw}\,\bm{r}_{j,t})_i.
+\end{equation}
+\noindent\textbf{Proof.} Direct from $L_{rw} = I - D^{-1}A$:
+\begin{equation}
+(L_{rw}\,\bm{r})_i = r_i + \sum_{k \in \mathcal{N}(i)} \left( -\frac{1}{d_i} \right) r_k = r_i - \mu^{\mathcal{N}(i)}. \qquad \square
+\end{equation}
+\noindent\textbf{Corollary.} The numerator of NRPO's advantage has the same random-walk Laplacian form as the local consensus residual $\dot{x}_i = -(x_i - \mu^{\mathcal{N}(i)}_x)$: NRPO reinforces agent $i$ in proportion to how far it sits above its spatial-neighbor mean, the quantity that drives formation consensus. The equivalence is at the level of the numerator only; the advantage additionally divides by the neighbor standard deviation, which is the source of Signal Degradation (Section~\ref{sec:sd}).
+
+\subsection{PPO-Clip Loss}
+The optimizer \emph{minimizes} the clipped surrogate loss, i.e.\ the negative of the standard PPO objective:
+\begin{equation}
+\mathcal{L}^i_\text{PPO}(\theta) = -\,\mathbb{E}_{j,t}\!\left[ \min\!\left( \rho^i_{j,t} A^i_{j,t},\ \mathrm{clip}(\rho^i_{j,t}, 1\pm\epsilon_c) A^i_{j,t} \right) \right],
+\end{equation}
+where $\rho^i_{j,t} = \pi_\theta(a^i_{j,t}\mid o^i_{j,t}) / \pi_{\theta_\text{old}}(a^i_{j,t}\mid o^i_{j,t})$.
+
+\subsection{Analytical Gaussian KL Regularization}
+To address Signal Degradation (Section~\ref{sec:sd}), we add an analytical KL penalty between the current policy and a periodically updated reference:
+\begin{equation}
+\mathcal{L}_\text{KL}(\theta) = \mathrm{KL}\!\left( \mathcal{N}(\mu_\theta(s), \sigma_\theta) \,\Vert\, \mathcal{N}(\mu_\text{ref}(s), \sigma_\text{ref}) \right).
+\end{equation}
+For diagonal Gaussian policies this decomposes analytically into a log-std anchoring term and a mean anchoring term:
+\begin{align}
+\mathcal{L}_\sigma &= \frac{1}{D}\sum_{d}\frac{1}{2}\!\left( e^{2\delta_d} - 1 - 2\delta_d \right), \\
+\mathcal{L}_\mu &= \frac{1}{|B|}\sum_{s \in B}\frac{\lVert \mu_\theta(s) - \mu_\text{ref}(s) \rVert^2}{2\sigma_\text{ref}^2},
+\end{align}
+where $\delta_d = \log\sigma_{\theta,d} - \log\sigma_{\text{ref},d}$ and $B$ is the current mini-batch. The sample-based KL approximation has zero gradient for $\log\sigma$ in expectation under the behavior policy, whereas the analytical $\mathcal{L}_\sigma$ has gradient $e^{2\delta}-1$ that always pulls $\sigma_\theta \to \sigma_\text{ref}$ (Appendix). Every $K$ episodes, $\pi_\text{ref} \leftarrow \pi_\theta$. The optimizer minimizes the total loss
+\begin{equation}
+\mathcal{L}(\theta) = \mathcal{L}_\text{PPO} + \beta\,(\mathcal{L}_\sigma + \mathcal{L}_\mu), \qquad \beta = 0.1,
+\end{equation}
+so the analytical KL terms act as regularizers that anchor the policy's Gaussian parameters (both $\mathcal{L}_\sigma, \mathcal{L}_\mu \geq 0$).
+
+\subsection{Implementation}
+The actor is a shared MLP (hidden $=64$, two layers, orthogonal initialization, $\sigma_0 = 0.61$) with no critic. Advantage clipping uses $\text{adv\_clip}=5.0$ to prevent explosion when $\sigma^{\mathcal{N}(i)} \approx 0$. The KL coefficient is $\beta = 0.1$ with reference update every $K=50$ episodes. The learning rate is $3\times10^{-4}$ with no decay, and $G=10$ parallel environments are used.
+
+\section{Signal Degradation: Analysis and Mitigation}
+\label{sec:sd}
+\subsection{Description}
+Signal Degradation is a failure mode of group-relative advantage estimation. Any estimator that normalizes by a within-group reward statistic---the per-group z-score of GRPO and its variants, or PopArt-style return normalization \cite{popart}---is exposed to it as the group's rewards converge; step-level spatial neighbor comparison is the sharpest instance because spatial neighbors equalize fastest. Concretely, as the policy improves, neighbor rewards converge, so both the neighbor reward standard deviation $\sigma^{\mathcal{N}(i)}$ and the reward differences $r^i - \mu^{\mathcal{N}(i)}$ shrink together toward noise level. Because the advantage is a z-score, it renormalizes these vanishing differences back to an $O(1)$ magnitude, so the surviving signal is full-scale but noise-driven:
+\begin{equation}
+\text{good policy} \Rightarrow \sigma^{\mathcal{N}(i)}_{j,t} \to 0,\ \ |A^i_{j,t}| \sim O(1)\ \text{(noise-driven)} \Rightarrow \text{drift}.
+\end{equation}
+
+\subsection{Mathematical Condition}
+When the formation is maintained with error $\approx \epsilon_\text{task}$, the reward is $r^i_{j,t} \approx -\lambda_1 \epsilon_\text{task} + \eta^i$, where $\eta^i$ is a small stochastic fluctuation. The advantage then reduces to
+\begin{equation}
+A^i = \frac{\eta^i - \bar\eta^{\mathcal{N}(i)}}{\mathrm{std}(\eta^{\mathcal{N}(i)}) + \epsilon},
+\end{equation}
+a z-score of pure noise: its magnitude stays $O(1)$ while its sign is random. A random sign gives zero expected displacement, but a well-formed policy sits at the boundary of the low-error region, so the noise-driven walk can only move away from it (there is no restoring drift), and advantage clipping---engaged about 10 percent of the time near convergence (Section~\ref{sec:sd})---adds a further asymmetry. The policy therefore receives full-scale, noise-driven gradient updates and drifts from the good state. The amplification factor $1/(\sigma^{\mathcal{N}(i)} + \epsilon)$ that produces this effect is quantified in Section~\ref{sec:sd}'s empirical evidence.
+
+\subsection{Contrast with Baselines}
+Only step-level neighbor-relative estimation suffers Signal Degradation. MAPPO's critic is independent of $\sigma^{\mathcal{N}}$ and M\textsuperscript{2}GRPO's $G{=}10$ return variance persists, so neither collapses; NRPO without KL collapses as $\sigma^{\mathcal{N}(i)} \to 0$, and NRPO+KL reduces the effect by anchoring $\sigma_\theta$.
+
+\subsection{Empirical Evidence}
+On matched evaluation footing (Section~\ref{sec:results}), the best-to-final drift directly quantifies Signal Degradation. At $N=5$ without KL, NRPO reaches a best reduction of only 44.9 percent and then drifts by 20.0 percentage points to its final state---roughly four times the drift of the centralized-critic baseline (4.6 points) and the episode-level baseline (5.2 points). This larger drift is the empirical signature of the failure mode: only the step-level neighbor-relative estimator collapses as the formation is well maintained. The mid-training behavior is consistent with the analysis: without KL at $N=5$, seed~1 diverges (ep450--550: 0.513$\to$1.867\,m), and with KL ($\beta=0.1$) it instead converges stably to 0.213\,m (75.1 percent best). With $\beta=0.1$ the $N=5$ drift falls to 10.7 points, halving the unmitigated value while remaining above the 4.6--5.2-point baselines---a residual that we attribute to incompletely suppressed Signal Degradation.
+
+The amplification is visible directly in best-policy rollouts (Figure~\ref{fig:sd_amp}). Because the advantage is a z-score it is scale-invariant: as the formation improves, the raw reward deviation $|r^i - \mu^{\mathcal{N}(i)}|$ shrinks $7.6\times$ (from $0.60$ to $0.08$ across step quartiles) yet the advantage magnitude $|A^i|$ stays $\approx\!1.3$--$1.4$. The amplification factor $1/(\sigma^{\mathcal{N}(i)}+\epsilon)$ grows $3.6\times$ ($4.7\!\to\!16.9$) and clip saturation rises from $3.0$ to $10.5$ percent: noise-level reward differences are rendered as full-scale $O(1)$ gradient---the noisy updates that produce the drift in Figure~\ref{fig:sd_train}(a).
+
+\begin{figure*}[t]
+\begin{center}
+\includegraphics[width=0.80\linewidth]{figs/fig_sd_amp.pdf}
+\end{center}
+\caption{Noise amplification in the neighbor-relative advantage ($N=5$, $\beta=0.1$ best policy, 40 rollout episodes). (a) As the neighbor reward standard deviation $\sigma^{\mathcal{N}(i)}$ shrinks by roughly two orders of magnitude, the advantage magnitude $|A^i|$ stays $\approx\!O(1)$: the z-score renormalizes vanishing reward differences back to full-scale updates. (b) Within an episode, $\sigma^{\mathcal{N}(i)}$ collapses as the formation converges, so the amplification regime coincides exactly with good formation quality---when the surviving reward differences are noise.}
+\label{fig:sd_amp}
+\end{figure*}
+
+\noindent\textbf{Training-time evidence.} Logging the per-update statistics over training (Figure~\ref{fig:sd_train}) corroborates the failure mode dynamically---not only at the converged checkpoint---and sharpens its mechanism. Panel~(a) shows the evaluation trajectory: without KL the policy reaches its best near episode 350--500 and then drifts back up, whereas $\beta=0.1$ reaches a lower error and holds it, a best-to-final drift of $0.24$\,m versus $0.09$\,m (a $2.6\times$ reduction) measured across the whole run rather than read off two endpoints. Crucially, the divergence is \emph{not} a gradient-magnitude blow-up: the advantage standard deviation stays $\approx\!1.8$ for both settings---the z-score keeps $|A^i|$ at $O(1)$, consistent with Figure~\ref{fig:sd_amp}---and the gradient norm rises comparably in both (Panel~b). The neighbor standard deviation in fact collapses \emph{further} under KL ($0.036$ vs.\ $0.071$ late in training), since KL reaches a better formation, yet that setting drifts less. The difference is therefore directional rather than in magnitude: the analytical restoring force (Appendix) offsets the stronger amplification, reducing the net policy displacement rather than the per-update gradient size.
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.95\linewidth]{figs/fig_sd_train.pdf}
+\end{center}
+\caption{Training-time dynamics at $N=5$ (mean $\pm$ std, three seeds), $\beta=0$ versus $\beta=0.1$. (a) Eval formation error: without KL the policy reaches its best near episode 350--500 and then drifts up, while $\beta=0.1$ reaches a lower error and holds it (best-to-final drift $0.24$ vs.\ $0.09$\,m). (b) The gradient norm rises comparably for both settings; with the advantage standard deviation also flat at $\approx\!1.8$ for both, the divergence in (a) is directional rather than a gradient-magnitude effect, consistent with KL acting as a restoring force.}
+\label{fig:sd_train}
+\end{figure}
+
+\subsection{Why Larger Neighborhoods Help}
+With $|\mathcal{N}(i)| = 4$ ($N=5$ full graph), all four neighbors must simultaneously have identical rewards for $\sigma \to 0$, which is far less likely than the two-neighbor ($N=3$) case. Empirically, $N=5$ shows zero divergences versus four of six attempts at $N=3$.
+
+\section{Experiments}
+\label{sec:results}
+\subsection{Setup}
+The environment is VFormationEnv ($T=100$, $10\,\text{m}\times 10\,\text{m}$). The reward uses $\lambda_1=1.0$ (formation) and $\lambda_2=5.0$ (collision, $d_\text{min}=0.3$\,m); the optional forward-velocity term is disabled ($\lambda_3=0$), so reward differences arise purely from formation error. All three algorithms share the same MLP actor (hidden $=64$, two layers), so our M\textsuperscript{2}GRPO baseline isolates the advantage rule rather than the policy network---a controlled comparison the original paper does not provide (Table~\ref{tab:hp}). Evaluation uses the deterministic policy every 50 episodes over three seeds. \emph{All} algorithms are scored on one matched footing: from each evaluation curve we take the best and final points identically, with the best-to-final drift as their difference, so that no method is read at a more favorable point than another. The PASS criterion ($\geq 50$ percent reduction) is reported at the best and final points as a secondary indicator. One asymmetry remains: MAPPO, a single-environment method, runs at 50k steps versus 1{,}000k for the group-relative methods, so we treat it as a centralized-critic \emph{reference ceiling}, not a budget-matched competitor.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|l|c|}
+\hline
+Algorithm & Key hyperparameters & Steps \\
+\hline\hline
+MAPPO & lr 3e-4/3e-3, GAE $\lambda{=}.95$ & 50k \\
+M\textsuperscript{2}GRPO & lr 1e-3, $G{=}10$, Z-score & 1{,}000k \\
+NRPO & lr 3e-4, $G{=}10$, clip 5, $\beta{=}.1$ & 1{,}000k \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Key hyperparameters and per-seed environment-step budgets for each algorithm.}
+\label{tab:hp}
+\end{table}
+
+\subsection{Main Results}
+Table~\ref{tab:n5} reports all five algorithms at $N=5$ on the matched footing described above: best and final reductions, the best-to-final drift gap, and the PASS counts at the best and final points. Two facts stand out. First, on every matched metric NRPO with KL is competitive with but does \emph{not} surpass the episode-level baseline: their best reductions overlap within the seed standard deviations ($72.2\pm6.1$ versus $73.0\pm11.4$ percent; three seeds, no significance test), and at the final point the episode-level baseline is slightly ahead (61.6 versus 67.8 percent). Second, the drift gap separates the methods sharply: NRPO with KL drifts by 10.7 points, roughly twice the episode-level (5.2) and centralized-critic (4.6) baselines, and the two unregularized NRPO variants drift by 20.0 and 60.5 points. The drift column is thus read here not as a ranking of quality but as the quantitative fingerprint of Signal Degradation, which afflicts the step-level neighbor-relative estimator most acutely. At $N=3$ neither NRPO variant reaches 3/3 (mean best 54.1 percent without KL, 60.1 with; both 2/3), a structural two-neighbor limitation also visible in the size scan (Table~\ref{tab:nsize}).
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+Algorithm & Best & Final & Drift & P$_\text{b}$ & P$_\text{f}$ \\
+\hline\hline
+\multicolumn{6}{|l|}{\emph{Critic-free (1000k steps):}} \\
+M\textsuperscript{2}GRPO & 73.0 & \textbf{67.8} & 5.2 & 3/3 & 2/3 \\
+NRPO (no KL) & 44.9 & 24.9 & 20.0 & 1/3 & 0/3 \\
+NRPO+KL .01 & 44.8 & -15.7 & 60.5 & 1/3 & 0/3 \\
+NRPO+KL .1 & 72.2 & 61.6 & 10.7 & 3/3 & 2/3 \\
+\hline\hline
+\multicolumn{6}{|l|}{\emph{Reference only --- not budget-matched:}} \\
+MAPPO$^\dagger$ & 68.8 & 64.2 & 4.6 & 3/3 & 3/3 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Matched-footing comparison at $N=5$ (mean over three seeds). Best and final reductions (percent) are computed identically from each algorithm's evaluation curve; Drift is the best-to-final gap in percentage points; P$_\text{b}$/P$_\text{f}$ are the seeds passing the 50 percent threshold at the best/final point. NRPO+KL ($\beta=0.1$) is competitive with M\textsuperscript{2}GRPO at the best point (72.2 vs.\ 73.0) but trails at the final point and drifts about twice as much, which is the quantitative signature of Signal Degradation. $^\dagger$MAPPO is a centralized-critic reference at a 50k-step budget, not a budget-matched competitor.}
+\label{tab:n5}
+\end{table}
+
+\subsection{KL Regularization Ablation}
+The three NRPO rows of Table~\ref{tab:n5} also isolate the effect of the KL coefficient at $N=5$ on the same matched footing. The ladder is the clearest evidence for our second contribution. Without KL, the best reduction is 44.9 percent and the policy drifts by 20.0 points. A small coefficient $\beta=0.01$ is not merely insufficient but counterproductive: seed~1 diverges, the mean drift balloons to 60.5 points, and the final reduction goes negative ($-15.7$ percent). Only at $\beta=0.1$ does the analytical log-std restoring force become strong enough to both lift the best reduction (to 72.2 percent) and roughly halve the drift relative to $\beta=0$ (to 10.7 points). The $\beta=0.01$ failure is dominated by seed~1's divergence---the other two seeds remain stable---so the mean drift of 60.5 points is sensitive to a single seed; with that caveat, the non-monotonic pattern suggests the difficulty is a critical coefficient rather than the KL mechanism itself.
+
+\subsection{Sample Efficiency}
+At an equal 50k-step budget the centralized-critic reference reaches 64.2 percent while the critic-free methods have not converged; they are designed for the 1000k-step regime. Even there NRPO with KL only matches the episode-level baseline (Table~\ref{tab:n5}), so we make no sample-efficiency claim---NRPO's contribution is the Signal Degradation mechanism and its mitigation, not surpassing existing methods.
+
+\subsection{Neighborhood Size and Stability}
+Table~\ref{tab:nsize} scans the neighborhood size $N \in \{3, 5, 7\}$ at fixed $\beta=0.1$ to test hypothesis~H3: that a larger spatial neighborhood stabilizes the neighbor-relative advantage. The transition from two passing seeds to three occurs at $N=5$ and persists at $N=7$ (per-seed best reductions 76.6, 58.9, 64.4), confirming that a neighborhood of four or more agents robustly clears the threshold whereas the two-neighbor case at $N=3$ does not. Peak performance, however, does not increase monotonically: the mean best reduction saturates at $N=5$ (72.2 percent) and is marginally lower at $N=7$ (66.6 percent). Larger neighborhoods also reach consensus earlier (best evaluation at episodes 300--700 for $N=7$ versus 450--650 for $N=5$), which advances the onset of Signal Degradation and widens the best-to-final gap: the mean final-evaluation reduction falls to 38.8 percent at $N=7$ from roughly 61 percent at $N=5$. We stress that under the complete graph this is an agent-count comparison rather than a clean isolation of neighbor degree: varying $N$ simultaneously changes the number of agents, the neighbor degree, the observation dimension, and the formation geometry. Isolating degree at a fixed agent count is left to future work.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+$N$ & Neighbors & Mean best & Min seed & P \\
+\hline\hline
+3 & 2 & 60.1 & 46.8 & 2/3 \\
+\textbf{5} & 4 & \textbf{72.2} & \textbf{63.8} & \textbf{3/3} \\
+7 & 6 & 66.6 & 58.9 & 3/3 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Neighborhood-size scan at $\beta=0.1$ (best-evaluation reduction, percent). The 2/3-to-3/3 robustness transition appears at $N=5$ and persists at $N=7$; peak performance saturates beyond four neighbors.}
+\label{tab:nsize}
+\end{table}
+
+\begin{figure*}[t]
+\begin{center}
+\includegraphics[width=0.82\linewidth]{figs/fig_nsize.pdf}
+\end{center}
+\caption{Neighborhood-size scan at $\beta=0.1$. (a) Mean and minimum best-evaluation reduction versus $N \in \{3,5,7\}$: the 3/3 pass region (shaded) begins at $N=5$ and persists at $N=7$, while peak quality saturates beyond four neighbors. (b) Mean best versus mean final reduction: the best-to-final drift gap widens sharply at $N=7$ (27.9 points: best 66.6 $-$ final 38.8) as larger neighborhoods reach consensus sooner.}
+\label{fig:nsize}
+\end{figure*}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.88\linewidth]{figs/fig_curves.pdf}
+\end{center}
+\caption{Formation error versus training episode ($N=5$, mean $\pm$ std over three seeds) for NRPO with KL ($\beta=0.1$), M\textsuperscript{2}GRPO, and MAPPO (50k-step budget, ending at episode 500). Inset: KL ablation ($\beta \in \{0, 0.01, 0.1\}$); only $\beta=0.1$ converges to a low, stable error.}
+\label{fig:curves}
+\end{figure}
+
+\section{Analysis and Discussion}
+\subsection{Why KL Regularization Resolves Signal Degradation}
+Unlike entropy regularization, which pushes $\sigma$ upward regardless of the reference and destabilizes precise formation control, the analytical KL has a restoring gradient $e^{2\delta_d}-1$ toward $\sigma_\text{ref}$ (Appendix): a stable fixed point that counteracts the noise-driven shrinkage of $\sigma_\theta$ during Signal Degradation.
+
+\subsection{NRPO+KL versus M\textsuperscript{2}GRPO}
+On matched footing at $N=5$, NRPO with KL recovers parity with the episode-level baseline at the best point (72.2 versus 73.0 percent, within seed variance) but does not surpass it, trailing slightly at the final point (Table~\ref{tab:n5}). The one place where NRPO is clearly \emph{worse}---its best-to-final drift (10.7 versus 5.2 points)---is not incidental but the central object of this paper: the direct empirical signature of Signal Degradation. KL halves this drift relative to the unregularized 20.0-point gap; the residual motivates adaptive KL scheduling as future work.
+
+\subsection{Why Spatial Neighbor Comparison Helps}
+When follower~1 reaches its position but follower~2 lags, the episode-level baseline cannot distinguish their contributions, whereas NRPO's advantage $A^1 \propto (r^1 - \text{mean}(r^0, r^2)) > 0$ explicitly credits follower~1. This is a qualitative argument: our metrics do not isolate a regime where this step-level credit yields a measured advantage over episode-level comparison, which we leave to future work.
+
+\subsection{Effect of Neighborhood Size (H3)}
+The size scan in Table~\ref{tab:nsize} supports H3 with an important qualification. A larger neighborhood reduces Signal Degradation frequency---all four neighbors at $N=5$ must coincide for $\sigma^{\mathcal{N}} \to 0$---so KL becomes more effective, yielding the 3/3 pass; the persistent seed-1 failure at $N=3$ reflects the structural two-neighbor limitation. Extending to $N=7$ confirms the 3/3 robustness is not an accident of $N=5$. However, the benefit of more neighbors is robustness of passing, not higher peak quality: the mean best reduction does not improve beyond $N=5$, because larger neighborhoods reach consensus faster, so variance collapses earlier and drift begins sooner. H3 thus holds for stability but not for monotonic performance, motivating adaptive, neighborhood-size-aware KL scheduling.
+
+\section{Related Work}
+\textbf{Multi-agent RL.} MAPPO \cite{mappo} achieves strong cooperative results with a centralized critic; MADDPG \cite{maddpg} uses centralized training with decentralized execution for continuous actions; independent PPO \cite{ippo} shows that decentralized learners can remain competitive without centralized critics, motivating critic-free formulations such as ours. \textbf{Credit assignment.} COMA \cite{coma} introduces counterfactual baselines, QMIX \cite{qmix} factorizes joint value functions, and VDN \cite{vdn} decomposes team reward into per-agent terms; difference rewards \cite{difference} measure individual contributions directly. These methods either learn a value/mixing network or rely on a counterfactual baseline; NRPO instead provides a critic-free, spatial, graph-structured alternative whose advantage numerator is a local consensus residual. \textbf{Graph-based MARL.} DGN \cite{dgn} and attention-based actor-critics \cite{maac} aggregate information over an inter-agent graph through learned message passing; NRPO uses the same neighborhood graph not for representation but to define the advantage baseline, keeping the policy critic-free. \textbf{GRPO and extensions.} DeepSeekMath \cite{deepseekmath} introduces GRPO for language-model alignment; M\textsuperscript{2}GRPO \cite{m2grpo} applies group-relative advantage to multi-robot control (originally with a Mamba policy on an underwater pursuit task). NRPO redefines the group as spatial neighbors rather than an agent's own $G$ parallel rollouts; under our shared-MLP, V-formation setting NRPO matches M\textsuperscript{2}GRPO rather than surpassing it, and our reimplemented M\textsuperscript{2}GRPO baseline follows its advantage rule in the same setting. \textbf{Formation and consensus control.} Classical consensus \cite{olfatisaber,renbeard} and flocking \cite{reynolds} use graph Laplacian dynamics; learning-based flocking \cite{vasarhelyi} uses evolutionary optimization. NRPO's advantage numerator shares the random-walk Laplacian form of a local consensus residual, linking GRPO-based RL to this body of work. \textbf{Normalization and trust regions.} Return/advantage normalization is central to stable policy-gradient training; PopArt \cite{popart} adaptively rescales returns across tasks, whereas group-relative methods normalize by a per-group statistic whose variance can collapse---the mechanism behind the signal degradation we analyze. For trust regions, TRPO \cite{trpo} and PPO \cite{ppo} constrain policy updates, and RLHF \cite{summarize} penalizes KL to a reference; our analytical Gaussian KL is motivated by the ineffectiveness of sample-based KL for $\log\sigma$.
+
+\section{Conclusion}
+We studied critic-free group-relative policy optimization for swarm formation control through NRPO, which compares each agent against its spatial neighbors at the same timestep. Our primary contribution is Signal Degradation: as the policy improves, neighbor reward variance collapses and the z-score advantage degenerates into amplified noise, visible on matched footing as a best-to-final drift (10.7 points) about twice the baselines'. Our second contribution is an analytical Gaussian KL regularizer with a restoring force sample-based KL lacks; at $\beta=0.1$ it roughly halves the drift and lifts the best reduction from 44.9 to 72.2 percent, recovering parity with---but not surpassing---the episode-level baseline (73.0 percent). A graph Laplacian equivalence links the neighbor-relative numerator to consensus control. Limitations include the residual drift, an unstable KL coefficient, three-seed statistics without significance testing, and a non-budget-matched MAPPO reference---which at a 1000k budget might surpass NRPO, though our contribution is confined to the critic-free regime and would be unaffected. Future work includes adaptive, neighborhood-size-aware KL scheduling, relating the Fiedler value to convergence speed, role-based neighborhoods, and 3D deployment.
+
+\appendix
+\section{Appendix: Why Sample-Based KL Fails for log-sigma}
+For a Gaussian policy $\pi_\theta = \mathcal{N}(\mu_\theta(s), \sigma_\theta)$, the sample-based KL gradient is
+\begin{equation}
+\frac{\partial}{\partial\log\sigma_\theta} \mathbb{E}_{\pi_\text{old}}\!\left[ \log\pi_\theta(a\mid s) \right] = \mathbb{E}_{\pi_\text{old}}\!\left[ \frac{(a-\mu_\theta)^2}{\sigma_\theta^2} - 1 \right].
+\end{equation}
+When $\pi_\text{old} \approx \pi_\theta$, $\mathbb{E}[(a-\mu)^2/\sigma^2] \approx 1$, so the gradient is approximately zero regardless of $\beta$. The analytical gradient $\partial\mathcal{L}_\sigma/\partial\log\sigma_\theta = e^{2\delta} - 1 \neq 0$ whenever $\sigma_\theta \neq \sigma_\text{ref}$, providing a reliable restoring force. $\square$
+
+% \bibliographystyle is already set by kaia.cls (plain); redeclaring it triggers a BibTeX warning.
+\bibliography{references}
+
+\newpage
+\onecolumn
+\begin{center}
+\section*{Summary of this paper}
+\setcounter{subsection}{0}
+\end{center}
+\noindent\fbox{
+\parbox{\textwidth}{
+\begin{quote}
+\subsection{Problem Setup}
+Cooperative swarm formation control (V-formation) is modeled as a Dec-POMDP with $N$ agents that must maintain target spatial offsets. Critic-free group-relative methods such as M\textsuperscript{2}GRPO compare each agent only against its own parallel-environment trajectories, ignoring inter-agent spatial structure and providing only episode-level credit.
+\vspace{0.5\baselineskip}
+\subsection{Novelty}
+Our primary contribution is Signal Degradation: a failure mode unique to step-level neighbor-relative advantage estimation, in which neighbor reward variance collapses as the policy improves and the normalized advantage degenerates into amplified noise that drives policy drift. We characterize it mathematically and show that, on matched footing, it manifests as a best-to-final drift (10.7 points) about twice that of the baselines. NRPO itself redefines the comparison group as spatial neighbors at the same timestep, yielding step-level cross-agent credit; we prove its advantage numerator equals the random-walk graph Laplacian applied to the reward vector, the theoretical backbone connecting variance collapse to formation consensus.
+\vspace{0.5\baselineskip}
+\subsection{Algorithms}
+NRPO uses a critic-free shared Gaussian-MLP policy with a PPO-clip objective on the neighbor-relative advantage, advantage clipping for numerical stability, and an analytical Gaussian KL penalty (log-std and mean anchoring to a periodically updated reference) that supplies a restoring force absent from sample-based KL.
+\vspace{0.5\baselineskip}
+\subsection{Experiments}
+On V-formation at $N=5$ over three seeds, all algorithms are scored on a single matched footing (best and final reductions computed identically). NRPO with KL ($\beta=0.1$) reaches a 72.2 percent best reduction, competitive with the episode-level baseline (73.0 percent best) but not surpassing it---at the final point the baseline is ahead (67.8 versus 61.6 percent). The KL ablation is the cleanest evidence: $\beta=0.1$ roughly halves the best-to-final drift (20.0 to 10.7 points) and lifts the best reduction from 44.9 to 72.2 percent, while the intermediate $\beta=0.01$ destabilizes training. A neighborhood-size scan ($N \in \{3,5,7\}$) shows three-of-three passing robustness emerging at $N=5$ and persisting at $N=7$, with peak quality saturating beyond four neighbors and larger neighborhoods drifting sooner. The larger NRPO drift (10.7 versus 4.6--5.2 points) is itself the quantitative signature of Signal Degradation.
+\vspace{0.5\baselineskip}
+\end{quote}
+}
+}
+\thispagestyle{empty}
+\end{document}

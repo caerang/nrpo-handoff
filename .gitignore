@@ -10,3 +10,17 @@ results/
 
 .env
 *.log
+
+# LaTeX build artifacts (PDF는 추적, 빌드 산출물은 제외 — scripts/compile_latex.sh로 재생성)
+*.aux
+*.bbl
+*.blg
+*.out
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+*.toc
+.texpadtmp/
+
+# macOS / editor junk
+.DS_Store

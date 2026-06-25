@@ -228,8 +228,10 @@ def train(args) -> dict:
         obs_rms.update(buf["raw_obs"].reshape(-1, envs[0].obs_dim))
 
         # 2. NRPO advantage: step-level, 이웃 z-score [G, T, N]
-        advantages = compute_nrpo_advantages(
-            buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip
+        #    A3b: return_stats=True → 이웃 σ(Signal Degradation 추적) 함께 반환 (read-only)
+        advantages, adv_stats = compute_nrpo_advantages(
+            buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
+            return_stats=True,
         )
 
         # 3. PPO-clip + KL update
@@ -255,6 +257,12 @@ def train(args) -> dict:
         writer.add_scalar("train/entropy",     losses["entropy"],    ep)
         if "kl_loss" in losses:
             writer.add_scalar("train/kl_loss", losses["kl_loss"], ep)
+
+        # A3b: Signal Degradation 학습-시점 곡선 (σ 붕괴 → adv/grad noise 증폭 추적)
+        writer.add_scalar("train/nbr_sigma", adv_stats["nbr_sigma"], ep)
+        writer.add_scalar("train/adv_std",   losses["adv_std"],      ep)
+        writer.add_scalar("train/grad_norm", losses["grad_norm"],    ep)
+        writer.add_scalar("train/log_std",   losses["log_std"],      ep)
 
         eval_fe_str = "     -"
         if ep % args.eval_interval == 0:

@@ -58,7 +58,8 @@ def compute_nrpo_advantages(
     neighbor_graph: np.ndarray,  # [N, N]     adjacency matrix
     eps: float = 1e-8,
     adv_clip: float = 10.0,      # z-score 계산 후 magnitude 클리핑 (0 = 비활성)
-) -> np.ndarray:                  # [G, T, N]
+    return_stats: bool = False,  # A3b: True면 (advantages, {nbr_sigma, adv_std}) 반환
+):                                # [G, T, N]  또는 (ndarray, dict)
     """NRPO step-level advantage: 이웃 에이전트 보상 대비 z-score.
 
     For each (j, t, i):
@@ -77,6 +78,8 @@ def compute_nrpo_advantages(
     """
     G, T, N = rewards.shape
     advantages = np.zeros_like(rewards)
+    # A3b: 이웃 σ를 (i, G, T) 전체에 걸쳐 누적 → Signal Degradation 추적용
+    sigma_accum = np.zeros((N, G, T), dtype=np.float64) if return_stats else None
 
     for i in range(N):
         nbr_idx = np.where(neighbor_graph[i] > 0)[0]   # [|N(i)|]
@@ -84,11 +87,22 @@ def compute_nrpo_advantages(
         mu      = nbr_r.mean(axis=-1)                   # [G, T]
         sigma   = nbr_r.std(axis=-1)                    # [G, T]
         advantages[:, :, i] = (rewards[:, :, i] - mu) / (sigma + eps)
+        if return_stats:
+            sigma_accum[i] = sigma
 
     if adv_clip > 0:
         advantages = np.clip(advantages, -adv_clip, adv_clip)
 
-    return advantages.astype(np.float32)
+    advantages = advantages.astype(np.float32)
+
+    if return_stats:
+        stats = {
+            "nbr_sigma": float(sigma_accum.mean()),   # mean over (i, G, T)
+            "adv_std":   float(advantages.std()),
+        }
+        return advantages, stats
+
+    return advantages
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -214,6 +228,7 @@ class NRPO:
             ref_mean = ref_log_std = None
 
         actor_losses, entropies, kl_losses = [], [], []
+        grad_norms = []   # A3b: Signal Degradation 추적 (gradient noise 증폭)
         for _ in range(self.n_epochs):
             self.optimizer.zero_grad()
 
@@ -259,10 +274,17 @@ class NRPO:
                 self.actor.parameters(), self.max_grad_norm
             )
             if torch.isfinite(grad_norm):
+                grad_norms.append(float(grad_norm))
                 self.optimizer.step()
 
             actor_losses.append(actor_loss.item())
             entropies.append(entropy.mean().item())
+
+        # A3b SD 로깅: 입력 advantage의 std와 (clamp 적용된) 실제 사용 log_std.
+        # adv는 update 인자에서 직접 계산 — RNG 미사용이라 학습에 무영향(read-only).
+        adv_std = float(adv.std(unbiased=False).item())  # population std (numpy ddof=0와 일치)
+        log_std_used = float(self.actor.log_std.detach().clamp(-3.0, 0.5).mean())
+        grad_norm_mean = float(np.mean(grad_norms)) if grad_norms else 0.0
 
         if not actor_losses:
             result = {"actor_loss": 0.0, "entropy": 0.0}
@@ -271,6 +293,10 @@ class NRPO:
                 "actor_loss": float(np.mean(actor_losses)),
                 "entropy":    float(np.mean(entropies)),
             }
+
+        result["grad_norm"] = grad_norm_mean
+        result["log_std"]   = log_std_used
+        result["adv_std"]   = adv_std
 
         if self.kl_coeff > 0:
             result["kl_loss"] = float(np.mean(kl_losses)) if kl_losses else 0.0

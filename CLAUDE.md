@@ -33,13 +33,13 @@
 | Phase 3 | MAGRPO 어드밴티지 + M²GRPO 구현 | ✅ 완료 (3 seeds PASS) |
 | Phase 4 | NRPO 구현 + N=3 실험 | 🟡 부분 완료 (2/3 seeds, best eval 기준) |
 | Phase 5 | 디버깅 | 🔲 필요 시 |
-| Phase 6 | 결과 정리 + 3-way 비교 + N=5 확장 | 🟡 진행 중 (N=5 완료, KL reg 확인) |
+| Phase 6 | 결과 정리 + 3-way 비교 + N=5/7 확장 | 🟡 진행 중 (N=5·N=7 완료, H3 안정성 곡선 확보, 논문 반영 완료) |
 
 세부 완료 기준: `docs/m2grpo-formation-baseline-tasks.md`
 
 ---
 
-## 4. 현재 상태 (2026-06-10 기준)
+## 4. 현재 상태 (2026-06-15 기준)
 
 ### 완료
 - **Docker 환경**: `pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel` 기반 이미지 빌드 완료.
@@ -49,6 +49,8 @@
 - **Phase 4 부분 완료**: NRPO N=3 full graph — 2/3 seeds best eval PASS (Seeds 0, 2 ✅; Seed 1 구조적 한계).
 - **N=5 + KL reg=0.1 완료**: NRPO N=5 3/3 seeds PASS (best eval 72.2% avg) — 돌파구 확인.
 - **N=3 + KL=0.1 (Option B) 완료 (2026-06-10)**: 2/3 seeds PASS. Seed 1을 44.1%→46.8%로 소폭 개선했으나 50% 미달 → **N=3 구조적 한계는 KL로 극복 불가** 확정. NRPO의 3/3 PASS는 N≥5에서만 성립.
+- **N=7 + KL=0.1 (Option A, H3) 완료 (2026-06-15)**: 3/3 seeds PASS (평균 best 66.6%). **3/3 견실성은 N=5→N=7 지속되나 정점 성능은 N=5에서 포화**(N=7 소폭 하락) + drift 증가. 논문(EN/KO) `tab:nsize` + H3 논의로 반영·재컴파일 완료.
+- **논문 N=7 반영 완료 (2026-06-15)**: `docs/paper-{en,ko}/main.pdf` 재생성 (각 7p, undefined ref 0). 남은 일은 figure placeholder 이미지 3종.
 
 ### `results/` 디렉토리 전체 인벤토리 (2026-06-10 기준)
 
@@ -62,6 +64,7 @@
 | **NRPO** | **`2026-05-27_17-40-22`** | **N=5, KL=0.1 ★ 대표 결과** | **3/3 PASS (77.8/75.1/63.8)** |
 | NRPO | `2026-05-27_19-22-48` | N=3, KL=0.1 | 2/3 PASS (58.7/46.8/74.8) |
 | NRPO | `2026-06-10_15-10-22` | N=3, KL=0.1 (Option B 재실행) | 2/3 PASS — `05-27_19-22-48`과 동일(재현성 검증) |
+| **NRPO** | **`2026-06-15_10-46-21`** | **N=7, KL=0.1 (Option A, H3)** | **3/3 PASS (76.6/58.9/64.4), 평균 66.6%** |
 
 > ⚠️ `results/nrpo/seed_{0,1,2}/` (run_id 없음)는 5월 초기 N=3 탐색 leftover. 분석 대상 아님.
 
@@ -134,38 +137,93 @@
 - Entropy 감소량: Δ=0.3 (이전 KL 없음: Δ=0.08 — 10배 빠른 학습)
 - Signal Degradation 해소: 최고점 달성 후 drift 크게 줄어듦
 
-**전체 알고리즘 최종 성능 순위 (N=5, 1000k steps):**
+**⚠️ 동일 footing 재집계 후 정정 (2026-06-18, A2-1 `scripts/aggregate_results.py` → `docs/result_summary.md`, cross-check 7/7):**
 
-| 알고리즘 | 평균 감소율 | PASS |
-|---------|----------|------|
-| **NRPO+KL=0.1** | **72.2%** (best eval) | 3/3 |
-| M²GRPO | 67.8% (final eval) | 2/3 |
-| MAPPO | 64.2% (final eval, 50k steps만) | 3/3 |
+기존 "NRPO 72.2% > M²GRPO 67.8%"는 **NRPO=best vs M²GRPO=final이라는 cherry-picked footing**의 산물. 모든 알고리즘을 동일 eval 곡선 기준으로 재계산하면:
 
-**H1 가설 조건부 성립**: KL regularization 추가 시 NRPO가 M²GRPO를 앞섬.
+| 알고리즘 (N=5) | Best | Last-win | Final | Drift |
+|---------|------|---------|-------|-------|
+| M²GRPO | **73.0** | **68.6** | **67.8** | 5.2 |
+| NRPO+KL=0.1 | 72.2 | 61.3 | 61.6 | **10.7** |
+| MAPPO (50k) | 68.8 | 63.0 | 64.2 | 4.6 |
 
-### 다음 할 일 (2026-06-10 기준)
+→ **어떤 동일 기준으로도 NRPO는 M²GRPO를 못 이김** (best 동률, final 열세, drift 더 큼).
 
-> 대표 결과(N=5+KL=0.1, 3/3 PASS)와 Option B(N=3+KL, 2/3)는 **완료**. 남은 선택지는 둘.
+**H1 기각 (벤치마크 우위 측면).** NRPO의 진짜 기여는 순위가 아니라 **Signal Degradation 규명 + KL이 critic-free drift를 ~2배 완화**(no-KL 20pp → KL=.1 10.7pp). 영어 논문(`docs/paper-en`)은 이 프레임으로 **전면 재포지셔닝 완료**(A2-2, 2026-06-18, 10p, undefined 0). PI 디렉티브: `_workspace/00_director_direction.md`. **한글 논문은 미반영(추후).**
 
-**Option A — N=7 확장 (H3 가설 정량 검증)** ⬅️ 미실행, 최우선 후보
+**A3a 완료 (2026-06-18, 재학습 0):** SD noise amplification 정량 증거 추가 — `scripts/analyze_signal_degradation.py` → best.pt 롤아웃에서 "이웃 σ 100× 감소해도 advantage |A|는 O(1) 유지(z-score 스케일 불변=증폭), 증폭계수 1/(σ+ε) 3.6× 증가, clip 3%→10.5%". `docs/sd_metrics.md` + `fig_sd_amp`(EN 논문 Figure 2)로 반영. **A3b(로깅 패치+β=0/0.1 재학습 ~3GPU-h, training-time σ/adv-std/grad-norm 곡선)는 선택·미실행.**
 
-```bash
-RUN_ID=$(date +%Y-%m-%d_%H-%M-%S)
-docker compose run --rm swarm-grpo bash -c "
-  for seed in 0 1 2; do
-    python src/train_nrpo.py --seed \$seed --n_agents 7 \
-      --kl_coeff 0.1 --lr_decay 1.0 \
-      --run_id $RUN_ID --note 'N=7 KL=0.1, H3 가설 검증';
-  done"
-```
-**기대**: 이웃 6명 → std 더 안정 → "N 증가 ∝ 안정성" 곡선 확보 (N=3 2/3 → N=5 3/3 → N=7 ?).
+**B 항목 원고 보강 완료 (2026-06-18, EN만, 재학습 0):** B1(Laplacian numerator 한정)·B2(SD noise-amplification 재서술+z-score noise model)·B3(reward λ₃=0 정합+Setup λ표)·B4(loss 최소화 부호 통일)·B5(notation N/𝒩(i)/d_i 정의)·B6(M²GRPO 보수화+shared-MLP controlled comparison)·B7(N-scan agent-count confound 명시)·B8/B9(A2-2에서 완료)·**B10(참고문헌 12→19편, 신규 7편 전부 arXiv/Crossref 검증 완료: vdn/dgn/maac/renbeard/popart/trpo/ippo, Related Work 6블록 확장)**. EN 10p, undefined 0, bibtex clean.
 
-**Option C — 논문 최종 작성** ⬅️ 즉시 착수 가능
+**B11 판정 (2026-06-19):** KAIA 템플릿이 Summary 페이지를 **명시적으로 요구**(삭제 금지) — 우리 페이지는 이미 구조 일치라 유지. 진짜 문제는 **본문 9p로 8p 제한 초과**.
 
-현재 보유 데이터(NRPO+KL 72.2% > M²GRPO 67.8% > MAPPO 64.2% @ N=5)로 contribution 충분. `docs/paper-draft.md` v0.2 이어쓰기.
+**8p fit 달성 (2026-06-22):** 본문+부록+참고문헌 전부 **8페이지에 종료**(Summary는 9p, KAIA 필수 별도). 방법: **중복 제거 위주** — fig:sd 삭제(fig_sd_amp+fig_sd_train과 중복), tab:kl 삭제(tab:n5의 NRPO 행과 동일), tab:n3 삭제(tab:nsize와 중복, 한 문장 인라인), 초록·Contributions·증폭 문단 압축. fig:sd 참조는 fig:sd_train(a)로 redirect. EN 9p(=본문8+summary1), undefined 0, 에러 0. **fig:concept는 placeholder가 아니라 이미 완성된 TikZ 도식**(reward tensor 행/열 + V-formation)임을 확인 — CLAUDE.md 기존 "placeholder" 표기는 stale였음. (KO 논문 미반영.) 컴파일: `docker compose run --rm latex bash scripts/compile_latex.sh docs/paper-en`.
+
+**최종 적대적 리뷰 + 집필 반영 완료 (2026-06-19, critical-reviewer→writing fixes, 재학습 0):** 리뷰 판정 Weak Reject(경계선). 반영: **M1**(SD를 "NRPO 고유"→"group-relative normalizer-collapse 일반현상, step-level이 최선명 사례"로 격상, PopArt 앵커 — Abstract/Contribution/SD Description) + **M3**(tab:n5에서 MAPPO를 "Reference only–not budget-matched"로 시각 분리, Abstract H3 confound 정렬, Conclusion에 "MAPPO 1M이 이길 수 있으나 기여는 critic-free 영역 한정" 선제) + m2(noise→drift 논리 고리: 경계+clip 비대칭) + m3(Laplacian "explains why"→"interpretation") + m4(KL ablation seed-1 민감성) + m6(N=7 drift 27.9 표기통일) + m7("statistically indistinguishable"→"within seed std ±6.1/±11.4, no test"). **m5 검증 중 entropy Δ 수치 오류 발견**(no-KL 실제 0.24인데 논문 "0.08 near-stagnant", N=3 ">2 collapse" 미입증) → **Learning Dynamics 절 삭제**(거짓 주장 제거). EN 10p, undefined 0, 금지표현 0. 리뷰 리포트: `_workspace/08_reviewer_review.md`. **미반영: M2(=A3b, SD 학습-시점 인과 곡선)는 재학습 필요라 보류.**
+
+**A3b 실행 계획 수립 완료 (2026-06-19) → 새 세션에서 실행 예정:** `docs/a3b-execution-plan.md`. 5 Phase(로깅 패치 TDD → 무영향 검증 → β=0/0.1×3seed 재학습 ~3GPU-h → fig_sd_train 생성 → 논문 반영). **핵심 전제: 로깅은 read-only라 재학습이 원래 best(77.8/75.1/63.8) 재현 → result_summary/tab 숫자 불변, 새 scalar 곡선만 추가.** 페이지 예산(+1 figure)은 8p fit 작업과 결합 필수. 패치 대상 확인됨: `nrpo.py:85`(σ 미반환→return_stats), `nrpo.py:258`(grad_norm 버림), `nrpo.py:270`(result dict), `train_nrpo.py` 로깅부.
+
+**A3b Phase 1–3 완료 (2026-06-22):** 로깅 패치(TDD, `tests/test_nrpo.py` 38/38) + 무영향 검증 + 재학습 완료. Run `2026-06-22_10-49-38_a3b_{kl01,nokl}`. **재현성 게이트 통과**(β=0.1 best 77.83/75.09/63.83 = 원본 → 표 전부 불변). 분석: `docs/a3b-results-analysis.md`(`scripts/analyze_a3b.py`). **⚠️ 핵심: 가설 부분 반증.** KL이 eval drift 2.65× 완화(0.243→0.092m, 동역학 확인)는 ✅이나, 예측한 "grad-norm/adv-std 스파이크를 KL이 억제"는 미관측(adv-std 양쪽 평평=z-score O(1), grad-norm 양쪽 상승·KL이 더 높음, nbr_sigma는 KL에서 더 붕괴). → **SD는 크기 폭발이 아니라 방향성(directional) drift, KL은 복원력(restoring force)으로 작동**(σ가 더 작아도 drift 더 작음=역설적 정합). M2 **부분 해소**. 남은 일: fig_sd_train(정직 패널, 스파이크 그림 금지) + 논문 SD 문단 재서술 + 8p fit.
+
+### Option A — N=7 + KL=0.1 결과 (2026-06-15 확정) — H3 가설 검증
+
+**확정 하이퍼파라미터**: `lr=3e-4, adv_clip=5.0, kl_coeff=0.1, lr_decay=1.0, kl_ref_update_interval=50`  
+**Run ID**: `2026-06-15_10-46-21`
+
+| Seed | Init | Best Error (ep) | Best 감소율 | Final | Final 감소율 | 판정 |
+|------|------|----------------|-----------|-------|------------|------|
+| 0 | 0.927m | 0.217m (ep700) | **76.6%** | 0.474m | 48.9% | ✅ PASS |
+| 1 | 0.926m | 0.380m (ep300) | **58.9%** | 0.668m | 27.9% | ✅ PASS |
+| 2 | 0.918m | 0.326m (ep350) | **64.4%** | 0.554m | 39.6% | ✅ PASS |
+
+**→ 3/3 seeds PASS, 평균 best 66.6%**
+
+**H3 안정성 곡선 (best eval, KL=0.1) — 핵심 결론:**
+
+| N | 이웃 수 | 평균 best | 최저 시드 | PASS |
+|---|--------|----------|----------|------|
+| 3 | 2 | 60.1% | 46.8% | 2/3 |
+| **5** | 4 | **72.2%** | 63.8% | 3/3 |
+| 7 | 6 | 66.6% | 58.9% | 3/3 |
+
+- **2/3→3/3 견실성 전환은 N=5에서 발생하고 N=7에서도 지속** → H3 "N 증가 → 안정성"은 **통과 견실성** 측면에서 성립.
+- **단, 정점 성능은 N=5에서 포화** (N=7이 오히려 소폭 낮음) → 단조 성능 측면에서는 H3 불성립.
+- **N=7에서 drift 더 큼**: 평균 final 감소 38.8% (N=5는 ~61%). 더 큰 이웃 → 합의 더 빨리 도달 → σ→0 조기 붕괴 → Signal Degradation 조기 시작.
+- 논문 반영 완료: `docs/paper-en/main.tex`, `docs/paper-ko/main.tex` 모두 `tab:nsize` 표 + H3 논의 + Abstract/Conclusion/Summary 갱신. PDF 재컴파일 완료 (EN 7p, KO 7p, undefined ref 0).
+
+### 다음 할 일 (2026-06-15 기준)
+
+> Option A(N=7), Option B(N=3+KL), 대표 결과(N=5+KL) 모두 **완료**. 논문 본문도 N=7 반영 완료.
+
+**Option C — 논문 최종화** ⬅️ 남은 핵심 작업
+
+- 현재 데이터로 contribution 충분 (H1 + Signal Degradation + H3 안정성 곡선).
+- **데이터 그림 3종 생성·삽입 완료 (2026-06-15)**: `scripts/make_paper_figures.py`로 실제 로그·체크포인트에서 생성 → `docs/paper-{en,ko}/figs/{fig_sd,fig_curves,fig_nsize}.pdf`. EN/KO 양쪽 `\includegraphics`로 교체·재컴파일 (EN 8p, KO 7p).
+  - `fig_sd`: Signal Degradation — (a) best.pt 롤아웃의 σ vs formation error 붕괴, (b) no-KL vs KL=0.1 drift gap.
+  - `fig_curves`: N=5 학습 곡선(NRPO+KL/M²GRPO/MAPPO) + KL ablation inset.
+  - `fig_nsize`: full-width 이웃 수 훑기 — (a) pass-robustness, (b) best-to-final drift gap.
+- **`fig:concept` 완료 확인 (2026-06-22)**: placeholder가 아니라 이미 TikZ로 완성된 도식(NRPO 행 vs M²GRPO 열 reward tensor + V-formation 기하). 추가 작업 불필요.
+- 영어/한글 PDF는 `docs/paper-en/main.pdf`, `docs/paper-ko/main.pdf`.
 
 결과는 `results/nrpo/{run_id}/seed_{N}/checkpoints/best.pt` (최고 eval) 및 `final.pt`에 저장된다.
+
+### 향후 작업 (Future Work)
+
+**🎯 전략 결정 (2026-06-23): "swarm-formation 도메인 유지 + venue 현실화".** 메인 ML 학회·LLM-RL 재이주는 **off**(자산은 좋으나 도메인↔venue 미스매치, 보완으로 안 풀림). **타깃 = L4DC(1순위, learning↔control 브릿지에 SD+consensus 분석이 정합) + MARL/robot-learning 워크숍(빠른 리허설), RA-L 대안.** 근거·분석: `docs/paper-improve-plane.md`.
+
+**핵심 다음 작업 #1 — 통계 유의성 보강 (사전등록 완료, 미실행)**: `docs/statistical-analysis-plan.md`. 현 n=3·검정없음 → **핵심 조건 20 seeds 재실행(약한 조건 10) + paired bootstrap CI/Wilcoxon + effect size + Holm 보정**. 데이터 보기 전 가설·지표·생존규칙 고정. **drift gap(=SD 시그니처)**은 primary(3시드 paired-t 단측 p≈0.027 → 견고 통과 예상), parity·N=5정점 같은 약한 주장은 무차이로 정리 예상(=목표). best의 max-selection 편향 → drift/final primary. eval n_eps 5→20(노이즈↓). pairing 게이트(m2grpo/mappo env-seed 관례) 돌리기 전 검증. ~45–50 GPU-h. A3b 로깅과 통합(20-seed SD 곡선 동시 획득). 살아남는 3주장(drift gap·KL 완화·발산율)만 검정값과 함께 강하게.
+
+**핵심 다음 작업 — 일반성/인과 실험 (계획 완료, 미실행, L4DC 타깃으로 재조정)**: `docs/generality-experiment-plan.md`. SD를 "step-level NRPO 특수"에서 "**group-relative 정규화 일반 현상**"으로 격상 + **인과 개입**으로 규명(L4DC 핵심). 유지: A4(M²GRPO env-다양성 제거로 정규화 붕괴→drift), **A5(σ-floor 개입으로 drift 인과 제어)**, A3(음성 대조군), 5 seeds+검정. 추가: Fiedler↔수렴 경험 연결. 축소: 2nd env 선택. **~20 GPU-h 이하**. 반증가능 P1–P3 사전 등록.
+
+**기타 (우선순위 낮음)**
+
+| 항목 | 내용 | 목적 | 우선순위 |
+|------|------|------|:-------:|
+| **Mamba backbone ablation** | 현재 전 실험이 고정한 MLP(hidden=64, 2-layer) 대신 Mamba 등 시퀀스 backbone으로 재학습·비교 | 표현력 향상이 advantage estimator 재정의(neighbor/step-level) 효과와 **독립**인지 분리 | 하 |
+| H2 (step vs episode) | T=50/100/200에서 NRPO vs NRPO(episode) | step-level dense credit의 long-horizon 우위 직접 검증 | 중 |
+| Abl-1 이웃 정의 | Full vs Role-based(팔로워끼리) | N=3 구조적 한계 원인 분리 | 중 |
+
+> **Mamba ablation 방침 (확정)**: backbone은 **의도적으로 MLP 고정** — `docs/m2grpo-formation-baseline-tasks.md` 기본방침·D3대로 *MLP로 (MA)GRPO·NRPO advantage 효과를 먼저 독립 검증*한 뒤 Mamba를 *나중에* 추가한다. 동시에 바꾸면 성능 변화가 advantage 때문인지 backbone 때문인지 confound되기 때문. **단 Signal Degradation은 분모 σ→0 정규화 현상이라 backbone 표현력으로 사라질 것으로 기대하지 않음** → Abl은 *성능* 향상 가능성을 보되 SD 결론은 뒤집지 않을 것이라는 가설(검증 필요). 상세: `docs/research-proposal-v2.md` §7.3 Abl-4.
 
 ---
 
@@ -257,16 +315,25 @@ obs, rewards, dones, infos = env.step({0: action0, 1: action1, 2: action2})
 
 ## 8. Docker 실행 방법
 
+**두 개의 서비스**가 있다: GPU 학습용 `swarm-grpo`, PDF/LaTeX 컴파일 전용 `latex`.
+
 ```bash
-# 컨테이너 진입
-docker compose run --rm swarm-grpo bash
-
-# 단일 스크립트 실행
-docker compose run --rm swarm-grpo python scripts/verify_env.py
-
-# 학습 (예정)
+# ── 학습/실험 (GPU 서비스) ──
+docker compose run --rm swarm-grpo bash                          # 컨테이너 진입
+docker compose run --rm swarm-grpo python scripts/verify_env.py  # 단일 스크립트
 docker compose run --rm swarm-grpo python src/train_mappo.py --seed 0
+
+# ── PDF 컴파일 (latex 서비스) — 논문/포스터 빌드는 반드시 이걸 사용 ──
+docker compose build latex                                       # 최초 1회 이미지 빌드
+docker compose run --rm latex bash scripts/compile_latex.sh docs/paper-en    # full paper
+docker compose run --rm latex bash scripts/compile_latex.sh docs/poster-en   # poster
 ```
+
+**⚠️ PDF 컴파일 방침 (확정)**: 호스트·`swarm-grpo` 이미지에는 TeX 툴체인이 없다. **모든 LaTeX/PDF
+컴파일은 전용 `latex` 서비스(`Dockerfile.latex`, 이미지 `swarm-grpo-latex:latest`)로 한다.** 컴파일은
+`scripts/compile_latex.sh <dir> [basename]`이 pdflatex→bibtex→pdflatex×2를 돌리고 페이지 수·undefined
+ref·에러를 보고한다. `latex` 이미지는 texlive를 구워두므로 매번 재설치 불필요(과거처럼 ad-hoc apt 설치 금지).
+texlive 패키지는 `kaia.cls` 요구사항(geometry/times/fix2col/caption/hyperref/graphicx 등)에 맞춰 고정.
 
 **GPU**: NVIDIA RTX 6000 Ada × 4 (각 48GB), CUDA 12.4  
 **Python**: 3.11 (pytorch 이미지 기본)  
@@ -338,3 +405,25 @@ tests/
 - **리더(i=0)의 formation error**: 항상 0 (오프셋이 (0,0)이므로 의도된 동작). 리더 보상은 전진(λ₃·vx) + 충돌 페널티만.
 - **관측 정규화**: 현재 미적용. reward NaN 발생 시 `RunningMeanStd` wrapper 추가.
 - **pycache 파일**: 컨테이너가 Python 3.11을 쓰므로 `cpython-311.pyc` 생성. `.gitignore`에 추가 필요.
+
+---
+
+## 12. 논문 작성 하네스 (Paper Workshop)
+
+> 이 프로젝트에는 연구 주제 탐구부터 논문 완성까지 자동화하는 하네스가 설치되어 있다 — `.claude/agents/` (7) + `.claude/skills/` (8). NRPO 논문 작성(위 Option C)에 활용한다.
+
+**목표:** 주제 탐구 → 선행 조사 → 갭 분석 → 가설 수립 → 실험 설계 → 실험 코드 구현·실행 → 집필 → 심층 리뷰 → 개정까지, 출판 가능한 논문을 6인 에이전트 팀으로 완성한다. (한국어 초안 → 영어 최종)
+
+**트리거:** 논문 작성·연구 진행 관련 요청("논문 쓰자", "주제 정하자", "선행 조사", "갭 분석", "실험 설계", "실험 코드 구현", "초안 써줘", "리뷰해줘") 및 후속/부분 재실행 요청("다시", "수정", "보완", "리뷰 반영")이 오면 `paper-workshop` 스킬을 사용하라. 단순 질문(개념 설명 등)은 직접 응답 가능.
+
+**개별 단계 직접 호출:** 전체 파이프라인 없이 한 단계만 필요하면 해당 스킬을 직접 사용 — `paper-topic-research`(주제·갭·가설), `literature-survey`(선행 조사), `experiment-design`(실험 설계), `experiment-implementation`(실험 코드 구현·실행), `academic-writing`(집필), `paper-deep-review`(리뷰).
+
+**변경 이력:**
+
+| 날짜 | 변경 내용 | 대상 | 사유 |
+|------|----------|------|------|
+| 2026-06-11 | 초기 구성 (에이전트 5 + 스킬 6) | 전체 | 논문 작성 전 과정 자동화 |
+| 2026-06-11 | experiment-engineer 에이전트 + experiment-implementation 스킬 추가, 오케스트레이터 Phase 3.5(실험 구현) 삽입 | agents/experiment-engineer.md, skills/experiment-implementation, skills/paper-workshop, agents/experiment-architect.md | 실험 설계와 결과 정리 사이 "코드 구현·실행" 슬롯 부재 |
+| 2026-06-11 | 하네스를 swarm-grpo에 설치, 기존 프로젝트 CLAUDE.md(NRPO 컨텍스트)와 병합 | swarm-grpo/CLAUDE.md | research-papers 하네스를 NRPO 논문 작성에 재사용 |
+| 2026-06-16 | research-director 에이전트 + research-direction 스킬 추가, 오케스트레이터에 전략 체크포인트(Phase 2.5 방향 검토·Phase 4.5 go/no-go) + 단독 방향검토 분기 삽입, "5인/6인"→"7인" drift 정정 | agents/research-director.md, skills/research-direction, skills/paper-workshop | 역량 갭 #8 "전체 연구 방향 검토·디렉팅"(PI) 전담 부재 |
+| 2026-06-22 | §4 "향후 작업(Future Work)" 표 신설 + Mamba backbone ablation 기록(MLP 고정 통제 방침·SD 불변 가설 포함) | CLAUDE.md §4, docs/research-proposal-v2.md §7.3·§9·changelog | baseline-tasks 방침(MLP 먼저, Mamba는 나중 ablation)을 추적되는 향후 작업으로 승격 |

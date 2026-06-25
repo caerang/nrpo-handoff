@@ -202,6 +202,70 @@ class TestComputeNrpoAdvantages:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# T4.7 — compute_nrpo_advantages return_stats (A3b SD 로깅)
+# ──────────────────────────────────────────────────────────────────────────────
+
+class TestNrpoAdvantageReturnStats:
+    """A3b: 학습-시점 Signal Degradation 로깅용 stats 반환.
+
+    return_stats=False(기본)는 기존대로 ndarray만 → 하위 호환.
+    return_stats=True면 (ndarray, {nbr_sigma, adv_std}) 반환.
+    """
+
+    def test_default_returns_ndarray_only(self):
+        """return_stats 미지정 → 반환 타입이 ndarray (기존 호출부 무영향)."""
+        rewards = np.random.default_rng(0).standard_normal((4, 10, 3)).astype(np.float32)
+        graph = make_neighbor_graph(3, "full")
+        out = compute_nrpo_advantages(rewards, graph)
+        assert isinstance(out, np.ndarray)
+        assert out.shape == (4, 10, 3)
+
+    def test_return_stats_false_explicit(self):
+        """return_stats=False 명시 → ndarray만."""
+        rewards = np.random.default_rng(1).standard_normal((4, 10, 3)).astype(np.float32)
+        graph = make_neighbor_graph(3, "full")
+        out = compute_nrpo_advantages(rewards, graph, return_stats=False)
+        assert isinstance(out, np.ndarray)
+
+    def test_return_stats_true_shape_and_keys(self):
+        """return_stats=True → (ndarray, dict), keys = {nbr_sigma, adv_std}."""
+        rewards = np.random.default_rng(2).standard_normal((4, 10, 3)).astype(np.float32)
+        graph = make_neighbor_graph(3, "full")
+        out = compute_nrpo_advantages(rewards, graph, return_stats=True)
+        assert isinstance(out, tuple) and len(out) == 2
+        adv, stats = out
+        assert isinstance(adv, np.ndarray) and adv.shape == (4, 10, 3)
+        assert set(stats.keys()) == {"nbr_sigma", "adv_std"}
+        assert np.isfinite(stats["nbr_sigma"]) and np.isfinite(stats["adv_std"])
+
+    def test_advantages_identical_with_and_without_stats(self):
+        """return_stats가 advantage 값 자체를 바꾸지 않는다 (read-only)."""
+        rewards = np.random.default_rng(3).standard_normal((5, 8, 3)).astype(np.float32)
+        graph = make_neighbor_graph(3, "full")
+        adv_plain = compute_nrpo_advantages(rewards, graph)
+        adv_stats, _ = compute_nrpo_advantages(rewards, graph, return_stats=True)
+        np.testing.assert_array_equal(adv_plain, adv_stats)
+
+    def test_nbr_sigma_known_value(self):
+        """손계산 검증: r=[1,2,4], full N=3.
+
+        이웃 σ: agent0=std([2,4])=1.0, agent1=std([1,4])=1.5, agent2=std([1,2])=0.5
+        nbr_sigma = mean over (i,G,T) = (1.0+1.5+0.5)/3 = 1.0
+        """
+        rewards = np.array([[[1.0, 2.0, 4.0]]], dtype=np.float32)  # [G=1, T=1, N=3]
+        graph = make_neighbor_graph(3, "full")
+        _, stats = compute_nrpo_advantages(rewards, graph, eps=0.0, return_stats=True)
+        assert abs(stats["nbr_sigma"] - 1.0) < 1e-5
+
+    def test_adv_std_matches_returned_advantages(self):
+        """stats['adv_std']가 반환된 advantages의 std와 일치."""
+        rewards = np.random.default_rng(4).standard_normal((6, 12, 3)).astype(np.float32)
+        graph = make_neighbor_graph(3, "full")
+        adv, stats = compute_nrpo_advantages(rewards, graph, return_stats=True)
+        assert abs(stats["adv_std"] - float(adv.std())) < 1e-5
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # T4.3 — collect_parallel_rollouts rewards 키
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -298,6 +362,36 @@ class TestNRPOUpdate:
         graph = make_neighbor_graph(3, "full")
         agent = NRPO(obs_dim=14, act_dim=2, n_agents=3, neighbor_graph=graph)
         assert not hasattr(agent, "critic")
+
+    def test_update_stats_include_sd_metrics(self):
+        """A3b: update result에 {grad_norm, log_std, adv_std} 포함 + 전부 유한수."""
+        graph = make_neighbor_graph(3, "full")
+        agent = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                     neighbor_graph=graph, G=10, n_epochs=2)
+        buf = make_nrpo_buffer(G=10, T=100, N=3, obs_dim=14, act_dim=2)
+        stats = agent.update(buf)
+        for key in ("grad_norm", "log_std", "adv_std"):
+            assert key in stats, f"'{key}' missing from update stats"
+            assert np.isfinite(stats[key]), f"'{key}' should be finite, got {stats[key]}"
+
+    def test_update_adv_std_matches_buffer(self):
+        """result['adv_std']가 입력 버퍼 advantages의 std와 일치."""
+        graph = make_neighbor_graph(3, "full")
+        agent = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                     neighbor_graph=graph, G=5, n_epochs=1)
+        buf = make_nrpo_buffer(G=5, T=20, N=3, obs_dim=14, act_dim=2)
+        stats = agent.update(buf)
+        assert abs(stats["adv_std"] - float(buf["advantages"].std())) < 1e-4
+
+    def test_update_log_std_matches_clamped_actor(self):
+        """result['log_std']가 actor.log_std의 clamp(-3,0.5) 평균(실제 사용 σ 기준)."""
+        graph = make_neighbor_graph(3, "full")
+        agent = NRPO(obs_dim=14, act_dim=2, n_agents=3,
+                     neighbor_graph=graph, G=5, n_epochs=1)
+        buf = make_nrpo_buffer(G=5, T=20, N=3, obs_dim=14, act_dim=2)
+        stats = agent.update(buf)
+        expected = float(agent.actor.log_std.detach().clamp(-3.0, 0.5).mean())
+        assert abs(stats["log_std"] - expected) < 1e-5
 
     def test_save_load_roundtrip(self, tmp_path):
         """저장 후 로드 시 actor 파라미터 동일."""
