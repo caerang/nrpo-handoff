@@ -39,8 +39,8 @@ class VFormationEnv:
     """
 
     @staticmethod
-    def _build_formation_offsets(n_agents: int) -> np.ndarray:
-        """n_agents에 맞는 V-formation offset 배열 [N, 2] 생성."""
+    def _build_v_offsets(n_agents: int) -> np.ndarray:
+        """V-formation offset 배열 [N, 2] (agent0=리더=(0,0))."""
         offsets = [[0.0, 0.0]]  # leader
         pair, i = 1, 1
         while i < n_agents:
@@ -51,6 +51,17 @@ class VFormationEnv:
                 i += 1
             pair += 1
         return np.array(offsets, dtype=np.float32)
+
+    @staticmethod
+    def _build_grid_offsets(n_agents: int, spacing: float = 0.7) -> np.ndarray:
+        """near-square 격자 offset [N, 2] (agent0=(0,0), row-major; grid 그래프와 일치).
+
+        agent a → (row, col)=(a//c, a%c), offset=(-col·s, -row·s) → 그래프-이웃이 곧 공간-이웃.
+        """
+        r = max(1, int(np.floor(np.sqrt(n_agents))))
+        c = int(np.ceil(n_agents / r))
+        offs = [[-(a % c) * spacing, -(a // c) * spacing] for a in range(n_agents)]
+        return np.array(offs, dtype=np.float32)
 
     def __init__(
         self,
@@ -64,6 +75,9 @@ class VFormationEnv:
         lambda_formation: float = 1.0,
         lambda_collision: float = 5.0,
         lambda_forward: float = 0.1,
+        formation: str = "v",          # "v" | "grid" (확장형 대형)
+        graph_type: str = "full",      # 국소 관측 이웃 선택: "full"|"ring"|"grid"
+        k_obs: Optional[int] = None,   # set이면 국소 관측(이웃 k개) → obs_dim=6+4k (N-무관)
         seed: Optional[int] = None,
     ):
         self.n_agents = n_agents
@@ -77,11 +91,29 @@ class VFormationEnv:
         self.lambda_collision = lambda_collision
         self.lambda_forward = lambda_forward
 
-        # n_agents에 맞는 V-formation offsets (인스턴스 속성)
-        self.formation_offsets = self._build_formation_offsets(n_agents)
+        # formation offsets (agent0=(0,0) 기준)
+        self.formation = formation
+        if formation == "v":
+            self.formation_offsets = self._build_v_offsets(n_agents)
+        elif formation == "grid":
+            self.formation_offsets = self._build_grid_offsets(n_agents)
+        else:
+            raise ValueError(f"Unknown formation: '{formation}'. Supported: 'v', 'grid'.")
 
-        # 관측 차원: 2(pos) + 2(vel) + 2(goal) + 2*(N-1)(nbr pos) + 2*(N-1)(nbr vel)
-        self.obs_dim = 2 + 2 + 2 + 2 * (n_agents - 1) + 2 * (n_agents - 1)
+        # 관측 이웃: k_obs=None이면 전체 이웃(기존, N-비례), set이면 그래프 기반 국소 k이웃(N-무관)
+        self.graph_type = graph_type
+        self.k_obs = k_obs
+        if k_obs is None:
+            self.neighbor_graph = None
+            self._obs_neighbors = None
+            self.obs_dim = 2 + 2 + 2 + 2 * (n_agents - 1) + 2 * (n_agents - 1)
+        else:
+            from src.algorithms.nrpo import make_neighbor_graph  # 단일 출처(그래프 일치 보장)
+            g = make_neighbor_graph(n_agents, graph_type)
+            self.neighbor_graph = g
+            # advantage 그래프와 *동일* 이웃을 관측에 사용 → 일관성. k_obs 초과 시 잘라냄.
+            self._obs_neighbors = [list(np.where(g[i] > 0)[0][:k_obs]) for i in range(n_agents)]
+            self.obs_dim = 6 + 4 * k_obs
         self.act_dim = 2
 
         self.rng = np.random.default_rng(seed)
@@ -248,7 +280,7 @@ class VFormationEnv:
     def _get_obs(self) -> Dict[int, np.ndarray]:
         obs = {}
         goals = self._get_formation_goals()
-        neighbors = [[j for j in range(self.n_agents) if j != i] for i in range(self.n_agents)]
+        zero2 = np.zeros(2, dtype=np.float32)
 
         for i in range(self.n_agents):
             parts = [
@@ -256,10 +288,20 @@ class VFormationEnv:
                 self.velocities[i],                        # 자기 속도 (2)
                 goals[i] - self.positions[i],              # goal 상대 위치 (2)
             ]
-            for j in neighbors[i]:
-                parts.append(self.positions[j] - self.positions[i])   # 이웃 상대 위치 (2)
-            for j in neighbors[i]:
-                parts.append(self.velocities[j] - self.velocities[i]) # 이웃 상대 속도 (2)
+            if self.k_obs is None:
+                # 기존: 전체 이웃 (N-비례)
+                nbrs = [j for j in range(self.n_agents) if j != i]
+                for j in nbrs:
+                    parts.append(self.positions[j] - self.positions[i])
+                for j in nbrs:
+                    parts.append(self.velocities[j] - self.velocities[i])
+            else:
+                # 국소: 그래프 이웃 k개 (부족분 0-패딩) → 차원 N-무관
+                nb = self._obs_neighbors[i]
+                for s in range(self.k_obs):
+                    parts.append(self.positions[nb[s]] - self.positions[i] if s < len(nb) else zero2)
+                for s in range(self.k_obs):
+                    parts.append(self.velocities[nb[s]] - self.velocities[i] if s < len(nb) else zero2)
 
             obs[i] = np.concatenate(parts).astype(np.float32)
 
