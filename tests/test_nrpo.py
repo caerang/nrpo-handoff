@@ -86,6 +86,73 @@ class TestMakeNeighborGraph:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# T5.1 — sparse local 그래프 (ring/grid) — trend-test(large-N + sparse) Phase 0
+# ──────────────────────────────────────────────────────────────────────────────
+
+class TestSparseNeighborGraphs:
+    """large-N에서 이웃 수가 N과 무관하게 sparse 유지 → 국소 credit."""
+
+    # --- ring ---
+    def test_ring_shape_symmetric_no_selfloop(self):
+        for n in [3, 5, 10, 100]:
+            g = make_neighbor_graph(n, "ring")
+            assert g.shape == (n, n)
+            np.testing.assert_array_equal(g, g.T)          # 무향
+            np.testing.assert_array_equal(np.diag(g), np.zeros(n))  # self-loop 없음
+
+    def test_ring_degree_two_and_adjacency(self):
+        n = 6
+        g = make_neighbor_graph(n, "ring")
+        for i in range(n):
+            assert int(g[i].sum()) == 2                    # i±1
+            assert g[i, (i - 1) % n] == 1 and g[i, (i + 1) % n] == 1
+
+    # --- grid ---
+    def test_grid_shape_symmetric_no_selfloop(self):
+        for n in [4, 6, 9, 50, 100]:
+            g = make_neighbor_graph(n, "grid")
+            assert g.shape == (n, n)
+            np.testing.assert_array_equal(g, g.T)
+            np.testing.assert_array_equal(np.diag(g), np.zeros(n))
+
+    def test_grid_degree_in_2_to_4(self):
+        for n in [4, 9, 16, 50]:
+            g = make_neighbor_graph(n, "grid")
+            deg = g.sum(axis=1)
+            assert deg.min() >= 2 and deg.max() <= 4       # 코너2·에지3·내부4
+
+    def test_grid_2x2_known(self):
+        """N=4 → 2×2 격자: 각 노드 이웃 2 (대각 제외 4-연결)."""
+        g = make_neighbor_graph(4, "grid")
+        for i in range(4):
+            assert int(g[i].sum()) == 2
+
+    def test_grid_connected(self):
+        """격자는 연결 그래프 (BFS로 전체 도달)."""
+        n = 50
+        g = make_neighbor_graph(n, "grid")
+        seen = {0}; stack = [0]
+        while stack:
+            u = stack.pop()
+            for v in np.where(g[u] > 0)[0]:
+                if v not in seen:
+                    seen.add(int(v)); stack.append(int(v))
+        assert len(seen) == n
+
+    # --- scalability (핵심: 이웃 수가 N과 무관) ---
+    def test_sparse_degree_independent_of_N(self):
+        """N=10 vs N=1000: ring=2 고정, grid≤4 고정 (full은 N-1로 폭발)."""
+        for gt, cap in [("ring", 2), ("grid", 4)]:
+            for n in [10, 1000]:
+                g = make_neighbor_graph(n, gt)
+                assert g.sum(axis=1).max() <= cap
+
+    def test_unknown_graph_type_raises(self):
+        with pytest.raises(ValueError):
+            make_neighbor_graph(5, "bogus")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # T4.2 — compute_nrpo_advantages
 # ──────────────────────────────────────────────────────────────────────────────
 

@@ -33,6 +33,42 @@ from src.algorithms.mappo import SharedActor
 # 이웃 그래프
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _ring_graph(n: int) -> np.ndarray:
+    """1D 링: 각 i가 i±1 (mod n)과 연결 → 차수 2 (n≥3). N-무관 sparse."""
+    A = np.zeros((n, n), dtype=np.float32)
+    for i in range(n):
+        A[i, (i - 1) % n] = 1.0
+        A[i, (i + 1) % n] = 1.0
+    np.fill_diagonal(A, 0.0)  # n≤2 자기연결 방지
+    return A
+
+
+def _grid_dims(n: int) -> tuple[int, int]:
+    """n개를 담는 near-square 격자 (rows ≤ cols). 마지막 행은 부분 채움 허용."""
+    r = max(1, int(np.floor(np.sqrt(n))))
+    c = int(np.ceil(n / r))
+    return r, c
+
+
+def _grid_graph(n: int) -> np.ndarray:
+    """2D 격자 4-연결(상하좌우). 코너 2·에지 3·내부 4 → 차수 ≤ 4 (N-무관 sparse).
+
+    에이전트는 row-major로 r×c 격자에 배치(인덱스 a → (a//c, a%c)). 존재하는 노드끼리만 연결.
+    """
+    r, c = _grid_dims(n)
+    A = np.zeros((n, n), dtype=np.float32)
+    for a in range(n):
+        row, col = divmod(a, c)
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = row + dr, col + dc
+            if 0 <= nr < r and 0 <= nc < c:
+                b = nr * c + nc
+                if b < n:                 # 마지막 행 부분 채움 → 없는 노드 제외
+                    A[a, b] = 1.0
+                    A[b, a] = 1.0
+    return A
+
+
 def make_neighbor_graph(
     n_agents: int,
     graph_type: str = "full",
@@ -40,13 +76,20 @@ def make_neighbor_graph(
     """인접 행렬 [N, N] 생성. 대각선=0 (자기 자신은 이웃 아님).
 
     graph_type:
-      'full' — 모든 에이전트가 서로 이웃 (N=3 첫 구현, ablation baseline)
-      확장 예정: 'ring', 'role', 'knn' (Week 6 ablation)
+      'full' — 모든 에이전트가 서로 이웃 (차수 N−1, 소규모/baseline)
+      'ring' — 1D 링 (차수 2, N-무관 sparse)
+      'grid' — 2D 격자 4-연결 (차수 ≤ 4, N-무관 sparse) ← large-N trend-test 기본
+      (확장 예정: 'knn' — 타깃 위치 기반, env 통합 시 추가)
     """
     if graph_type == "full":
         return (np.ones((n_agents, n_agents), dtype=np.float32)
                 - np.eye(n_agents, dtype=np.float32))
-    raise ValueError(f"Unknown graph_type: '{graph_type}'. Supported: 'full'")
+    if graph_type == "ring":
+        return _ring_graph(n_agents)
+    if graph_type == "grid":
+        return _grid_graph(n_agents)
+    raise ValueError(f"Unknown graph_type: '{graph_type}'. "
+                     f"Supported: 'full', 'ring', 'grid'.")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
