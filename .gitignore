@@ -24,3 +24,6 @@ results/
 
 # macOS / editor junk
 .DS_Store
+
+# pip redirect artifact (잘못된 pytest>=8.0.0 따옴표 누락)
+=8.0.0

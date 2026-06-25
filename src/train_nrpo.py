@@ -198,6 +198,7 @@ def train(args) -> dict:
 
     decay_ep = args.n_episodes // 2
     lr_decayed = False
+    running_scale = None   # sigma_mode='running'의 EMA 분모 스케일 (PopArt식)
 
     header = (
         f"{'Episode':>8} {'Return':>10} {'FormErr':>10} "
@@ -227,12 +228,24 @@ def train(args) -> dict:
         # obs_rms 업데이트
         obs_rms.update(buf["raw_obs"].reshape(-1, envs[0].obs_dim))
 
-        # 2. NRPO advantage: step-level, 이웃 z-score [G, T, N]
-        #    A3b: return_stats=True → 이웃 σ(Signal Degradation 추적) 함께 반환 (read-only)
-        advantages, adv_stats = compute_nrpo_advantages(
-            buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
-            return_stats=True,
-        )
+        # 2. NRPO advantage: 분자=이웃-상대 잔차, 분모=sigma_mode로 선택
+        #    neighbor(기존, 붕괴) | global(배치 스칼라) | running(잔차 std의 EMA, 붕괴 안 함→drift 억제)
+        if args.sigma_mode == "running":
+            if running_scale is None:   # 첫 ep: 배치 스케일로 부트스트랩
+                advantages, adv_stats = compute_nrpo_advantages(
+                    buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
+                    return_stats=True, sigma_mode="global")
+                running_scale = adv_stats["resid_std"]
+            else:                        # lagging EMA 분모 → 잔차가 줄면 advantage도 0으로
+                advantages, adv_stats = compute_nrpo_advantages(
+                    buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
+                    return_stats=True, sigma_mode="fixed", sigma_scale=running_scale)
+                running_scale = (args.sigma_ema_decay * running_scale
+                                 + (1.0 - args.sigma_ema_decay) * adv_stats["resid_std"])
+        else:
+            advantages, adv_stats = compute_nrpo_advantages(
+                buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
+                return_stats=True, sigma_mode=args.sigma_mode)
 
         # 3. PPO-clip + KL update
         losses = agent.update({
@@ -368,6 +381,11 @@ if __name__ == "__main__":
                         help="KL reference policy 갱신 주기 (episodes). 기본 50")
     parser.add_argument("--lr_decay",      type=float, default=0.1,
                         help="n_episodes//2 시점 lr 감소 비율. 1.0=비활성. 기본 0.1")
+    parser.add_argument("--sigma_mode", type=str, default="neighbor",
+                        choices=["neighbor", "global", "running"],
+                        help="advantage 분모: neighbor(기존,붕괴)|global(배치 스칼라)|running(잔차 std EMA)")
+    parser.add_argument("--sigma_ema_decay", type=float, default=0.99,
+                        help="sigma_mode=running의 EMA decay (클수록 분모가 더 천천히 변함)")
     parser.add_argument("--save_dir",  type=str, default="results/nrpo")
     parser.add_argument("--run_id",   type=str, default=None,
                         help="실험 Run ID (기본: 자동 타임스탬프 YYYY-MM-DD_HH-MM-SS). "

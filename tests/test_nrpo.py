@@ -235,7 +235,7 @@ class TestNrpoAdvantageReturnStats:
         assert isinstance(out, tuple) and len(out) == 2
         adv, stats = out
         assert isinstance(adv, np.ndarray) and adv.shape == (4, 10, 3)
-        assert set(stats.keys()) == {"nbr_sigma", "adv_std"}
+        assert {"nbr_sigma", "adv_std"} <= set(stats.keys())  # superset (sigma_mode가 키 추가)
         assert np.isfinite(stats["nbr_sigma"]) and np.isfinite(stats["adv_std"])
 
     def test_advantages_identical_with_and_without_stats(self):
@@ -263,6 +263,75 @@ class TestNrpoAdvantageReturnStats:
         graph = make_neighbor_graph(3, "full")
         adv, stats = compute_nrpo_advantages(rewards, graph, return_stats=True)
         assert abs(stats["adv_std"] - float(adv.std())) < 1e-5
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# T4.8 — sigma_mode (분모 교체: non-collapsing normalizer, Signal Degradation 완화)
+# ──────────────────────────────────────────────────────────────────────────────
+
+class TestNrpoSigmaMode:
+    """분자(r−μ_N, 이웃-상대 신호)는 유지하고 분모만 교체.
+
+    neighbor(기존): per-group 순간 σ_N → σ_N→0에서 노이즈 O(1) 증폭(SD).
+    global/fixed: 붕괴하지 않는 스칼라 스케일 → σ_N→0에서도 advantage가 잔차 크기에 비례(작음).
+    """
+
+    def test_default_is_neighbor_and_backward_compatible(self):
+        """기본값=neighbor, 기존 공식과 동일(하위호환)."""
+        rewards = np.array([[[1.0, 2.0, 4.0]]], dtype=np.float32)  # [G=1,T=1,N=3]
+        g = make_neighbor_graph(3, "full")
+        a_default = compute_nrpo_advantages(rewards, g, eps=0.0)
+        a_neighbor = compute_nrpo_advantages(rewards, g, eps=0.0, sigma_mode="neighbor")
+        np.testing.assert_array_equal(a_default, a_neighbor)
+        assert abs(a_default[0, 0, 0] - (-2.0 / 1.0)) < 1e-5  # 기존 Laplacian z-score
+
+    def test_global_mode_scalar_denominator(self):
+        """global: 분모=전체 잔차 std(스칼라). 손계산 검증."""
+        rewards = np.array([[[1.0, 2.0, 4.0]]], dtype=np.float32)
+        g = make_neighbor_graph(3, "full")
+        # 잔차 = [1-3, 2-2.5, 4-1.5] = [-2, -0.5, 2.5], 전체 std = sqrt(10.5/3) = 1.8708
+        adv, stats = compute_nrpo_advantages(rewards, g, eps=0.0, adv_clip=0.0,
+                                             sigma_mode="global", return_stats=True)
+        s = np.std([-2.0, -0.5, 2.5])
+        assert abs(stats["resid_std"] - s) < 1e-4
+        np.testing.assert_allclose(adv[0, 0], np.array([-2.0, -0.5, 2.5]) / s, atol=1e-4)
+
+    def test_fixed_mode_constant_scale(self):
+        """fixed: 분모=상수 sigma_scale."""
+        rewards = np.array([[[1.0, 2.0, 4.0]]], dtype=np.float32)
+        g = make_neighbor_graph(3, "full")
+        adv = compute_nrpo_advantages(rewards, g, eps=0.0, adv_clip=0.0,
+                                      sigma_mode="fixed", sigma_scale=2.0)
+        np.testing.assert_allclose(adv[0, 0], np.array([-2.0, -0.5, 2.5]) / 2.0, atol=1e-5)
+
+    def test_fixed_requires_positive_scale(self):
+        """fixed인데 sigma_scale 없음/음수 → ValueError."""
+        rewards = np.array([[[1.0, 2.0, 4.0]]], dtype=np.float32)
+        g = make_neighbor_graph(3, "full")
+        with pytest.raises(ValueError):
+            compute_nrpo_advantages(rewards, g, sigma_mode="fixed", sigma_scale=None)
+        with pytest.raises(ValueError):
+            compute_nrpo_advantages(rewards, g, sigma_mode="fixed", sigma_scale=0.0)
+
+    def test_fix_prevents_sigma_collapse_blowup(self):
+        """★핵심: σ_N→0인 잘-형성 step에서 neighbor는 폭주(clip), fixed/global은 작게 유지.
+
+        r=[0.02, 0, 0]: agent0 이웃{1,2}=[0,0] → σ_N=0, 잔차=0.02.
+        neighbor: 0.02/ε → clip(adv_clip). fixed(scale=0.5): 0.02/0.5=0.04(작음).
+        """
+        rewards = np.array([[[0.02, 0.0, 0.0]]], dtype=np.float32)
+        g = make_neighbor_graph(3, "full")
+        a_nbr = compute_nrpo_advantages(rewards, g, eps=1e-8, adv_clip=10.0, sigma_mode="neighbor")
+        a_fix = compute_nrpo_advantages(rewards, g, eps=1e-8, adv_clip=10.0,
+                                        sigma_mode="fixed", sigma_scale=0.5)
+        assert abs(a_nbr[0, 0, 0]) >= 9.99            # σ_N→0 → 증폭·clip
+        assert abs(a_fix[0, 0, 0]) < 0.1              # 붕괴 안 함 → 작은 advantage (drift 억제)
+
+    def test_unknown_mode_raises(self):
+        rewards = np.zeros((1, 1, 3), dtype=np.float32)
+        g = make_neighbor_graph(3, "full")
+        with pytest.raises(ValueError):
+            compute_nrpo_advantages(rewards, g, sigma_mode="bogus")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

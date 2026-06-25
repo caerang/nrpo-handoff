@@ -58,9 +58,19 @@ def compute_nrpo_advantages(
     neighbor_graph: np.ndarray,  # [N, N]     adjacency matrix
     eps: float = 1e-8,
     adv_clip: float = 10.0,      # z-score 계산 후 magnitude 클리핑 (0 = 비활성)
-    return_stats: bool = False,  # A3b: True면 (advantages, {nbr_sigma, adv_std}) 반환
+    return_stats: bool = False,  # A3b: True면 (advantages, stats) 반환
+    sigma_mode: str = "neighbor",  # 분모 선택: 'neighbor'(기존)|'global'|'fixed'
+    sigma_scale: float = None,     # 'fixed' 모드의 상수 스케일(>0)
 ):                                # [G, T, N]  또는 (ndarray, dict)
-    """NRPO step-level advantage: 이웃 에이전트 보상 대비 z-score.
+    """NRPO step-level advantage: 이웃 에이전트 보상 대비 정규화.
+
+    분자(이웃-상대 신호) r^i - μ^N(i) 는 모든 모드에서 동일(= L_rw 잔차).
+    **분모만** sigma_mode로 교체:
+      - 'neighbor' (기존): per-(j,t,i) 이웃 순간 std σ_N. σ_N→0 시 노이즈를 O(1)로 증폭 → Signal Degradation.
+      - 'global' : 전체 배치 잔차의 std(스칼라). per-group 붕괴 제거(배치 스케일).
+      - 'fixed'  : 상수 sigma_scale(>0). 잔차와 *분리된* 스케일 → σ_N→0에서도 advantage가 잔차 크기에 비례(작음)
+                   → drift 억제. (train 루프가 running EMA 스케일을 넘기면 PopArt식 동작.)
+    분자만 라플라시안과 동치이던 한계가, 'global'/'fixed'에선 전체 advantage가 (스칼라)⁻¹·L_rw·r 로 깔끔해진다.
 
     For each (j, t, i):
       nbr = {k : neighbor_graph[i, k] > 0}
@@ -77,28 +87,44 @@ def compute_nrpo_advantages(
     advantage 단계에서 직접 클리핑한다.
     """
     G, T, N = rewards.shape
-    advantages = np.zeros_like(rewards)
-    # A3b: 이웃 σ를 (i, G, T) 전체에 걸쳐 누적 → Signal Degradation 추적용
-    sigma_accum = np.zeros((N, G, T), dtype=np.float64) if return_stats else None
-
+    # 1) 분자(이웃-상대 잔차)와 per-group σ_N 분리 계산
+    residuals      = np.zeros_like(rewards)                      # [G, T, N]  r_i - μ_N
+    sigma_neighbor = np.zeros((G, T, N), dtype=np.float64)       # per-(j,t,i) 이웃 std
     for i in range(N):
         nbr_idx = np.where(neighbor_graph[i] > 0)[0]   # [|N(i)|]
         nbr_r   = rewards[:, :, nbr_idx]                # [G, T, |N(i)|]
-        mu      = nbr_r.mean(axis=-1)                   # [G, T]
-        sigma   = nbr_r.std(axis=-1)                    # [G, T]
-        advantages[:, :, i] = (rewards[:, :, i] - mu) / (sigma + eps)
-        if return_stats:
-            sigma_accum[i] = sigma
+        residuals[:, :, i]      = rewards[:, :, i] - nbr_r.mean(axis=-1)
+        sigma_neighbor[:, :, i] = nbr_r.std(axis=-1)
 
+    resid_std = float(residuals.std())  # 배치 잔차 스케일(붕괴 안 함 — 전 (j,t,i) 집계)
+
+    # 2) sigma_mode로 분모만 선택
+    if sigma_mode == "neighbor":
+        denom = sigma_neighbor + eps                   # 기존: per-group 순간 std
+        scale_used = float("nan")
+    elif sigma_mode == "global":
+        scale_used = resid_std
+        denom = scale_used + eps                       # 배치 스칼라
+    elif sigma_mode == "fixed":
+        if sigma_scale is None or sigma_scale <= 0:
+            raise ValueError("sigma_mode='fixed' requires sigma_scale > 0")
+        scale_used = float(sigma_scale)
+        denom = scale_used + eps                        # 상수(또는 train의 running EMA)
+    else:
+        raise ValueError(f"Unknown sigma_mode: '{sigma_mode}'. "
+                         f"Supported: 'neighbor', 'global', 'fixed'.")
+
+    advantages = residuals / denom
     if adv_clip > 0:
         advantages = np.clip(advantages, -adv_clip, adv_clip)
-
     advantages = advantages.astype(np.float32)
 
     if return_stats:
         stats = {
-            "nbr_sigma": float(sigma_accum.mean()),   # mean over (i, G, T)
-            "adv_std":   float(advantages.std()),
+            "nbr_sigma":  float(sigma_neighbor.mean()),  # mean over (j,t,i) — SD 추적
+            "adv_std":    float(advantages.std()),
+            "resid_std":  resid_std,                     # running EMA 스케일 산출용
+            "scale_used": scale_used,                    # 실제 사용 분모(global/fixed)
         }
         return advantages, stats
 
