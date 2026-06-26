@@ -160,10 +160,12 @@ def train(args) -> dict:
 
     envs = [
         VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed * 100 + j,
-                      lambda_forward=args.lambda_forward)
+                      lambda_forward=args.lambda_forward,
+                      formation=args.formation, graph_type=args.graph_type, k_obs=args.k_obs)
         for j in range(args.G)
     ]
-    eval_env = VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed)
+    eval_env = VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed,
+                             formation=args.formation, graph_type=args.graph_type, k_obs=args.k_obs)
 
     neighbor_graph = make_neighbor_graph(envs[0].n_agents, args.graph_type)
 
@@ -365,7 +367,12 @@ if __name__ == "__main__":
     parser.add_argument("--n_episodes",    type=int,   default=1000)
     parser.add_argument("--G",             type=int,   default=10)
     parser.add_argument("--n_epochs",      type=int,   default=4)
-    parser.add_argument("--graph_type",    type=str,   default="full")
+    parser.add_argument("--graph_type",    type=str,   default="full",
+                        help="이웃 그래프: 'full'|'ring'|'grid'. NRPO advantage + (k_obs set 시) 국소 관측에 공통 사용")
+    parser.add_argument("--formation",     type=str,   default="v",
+                        help="대형: 'v'(기존 소규모) | 'grid'(확장형 large-N trend-test)")
+    parser.add_argument("--k_obs",         type=int,   default=None,
+                        help="국소 관측 이웃 수. set이면 obs_dim=6+4k (N-무관). None=전체 이웃")
     parser.add_argument("--log_interval",  type=int,   default=50)
     parser.add_argument("--eval_interval", type=int,   default=50)
     parser.add_argument("--reward_scale",  type=float, default=0.1)

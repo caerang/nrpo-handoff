@@ -150,10 +150,12 @@ def train(args) -> dict:
     # G개 병렬 환경: 각자 독립 seed
     envs = [
         VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed * 100 + j,
-                      lambda_forward=args.lambda_forward)
+                      lambda_forward=args.lambda_forward,
+                      formation=args.formation, graph_type=args.graph_type, k_obs=args.k_obs)
         for j in range(args.G)
     ]
-    eval_env = VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed)
+    eval_env = VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed,
+                             formation=args.formation, graph_type=args.graph_type, k_obs=args.k_obs)
 
     agent = M2GRPO(
         obs_dim=envs[0].obs_dim,
@@ -307,6 +309,12 @@ if __name__ == "__main__":
     parser.add_argument("--reward_scale",  type=float, default=0.1)
     parser.add_argument("--lambda_forward", type=float, default=0.0)
     parser.add_argument("--entropy_coeff",  type=float, default=0.0)
+    parser.add_argument("--formation",   type=str, default="v",
+                        help="대형: 'v'(기존 소규모) | 'grid'(확장형 large-N trend-test)")
+    parser.add_argument("--graph_type",  type=str, default="full",
+                        help="국소 관측 이웃 그래프: 'full'|'ring'|'grid' (k_obs와 함께)")
+    parser.add_argument("--k_obs",       type=int, default=None,
+                        help="국소 관측 이웃 수. set이면 obs_dim=6+4k (N-무관). None=전체 이웃")
     parser.add_argument("--save_dir",  type=str, default="results/m2grpo")
     parser.add_argument("--run_id",   type=str, default=None,
                         help="실험 Run ID (기본: 자동 타임스탬프). 여러 seed를 같은 run으로 묶으려면 동일한 값을 지정한다.")

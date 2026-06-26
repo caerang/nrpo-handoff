@@ -215,7 +215,8 @@ def train(args) -> dict:
     print(f"{'='*60}")
 
     env     = VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed,
-                            lambda_forward=args.lambda_forward)
+                            lambda_forward=args.lambda_forward,
+                            formation=args.formation, graph_type=args.graph_type, k_obs=args.k_obs)
     mappo = MAPPO(
         obs_dim=env.obs_dim,
         act_dim=env.act_dim,
@@ -375,6 +376,12 @@ if __name__ == "__main__":
                         help="entropy 정규화 계수. 기본 0.0 (formation task는 정밀 제어가 필요, entropy 정규화 불필요)")
     parser.add_argument("--n_critic_epochs", type=int, default=30,
                         help="크리틱 전용 업데이트 epoch 수. 기본 30 (엑터 4 epochs 대비 높아 비정상 타깃 추적)")
+    parser.add_argument("--formation",   type=str, default="v",
+                        help="대형: 'v'(기존 소규모) | 'grid'(확장형 large-N trend-test)")
+    parser.add_argument("--graph_type",  type=str, default="full",
+                        help="국소 관측 이웃 그래프: 'full'|'ring'|'grid' (k_obs와 함께)")
+    parser.add_argument("--k_obs",       type=int, default=None,
+                        help="국소 관측 이웃 수. set이면 obs_dim=6+4k (N-무관). None=전체 이웃")
     parser.add_argument("--save_dir",  type=str, default="results/mappo")
     parser.add_argument("--run_id",   type=str, default=None,
                         help="실험 Run ID (기본: 자동 타임스탬프). 여러 seed를 같은 run으로 묶으려면 동일한 값을 지정한다.")
