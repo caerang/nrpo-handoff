@@ -11,6 +11,7 @@ matched footing = **final%**. NRPO는 best%/drift(=best−final) 부수 기록. 
 | a075_imp | 0.75 | improvement | 82.5±3.2 | 85.7±0.0 | 3.2±3.2 |
 | a050_imp | 0.5 | improvement | 85.0±1.3 | 86.6±0.6 | 1.6±0.7 |
 | a000_lv | 0.0 | level | 36.0±17.8 | 44.7±7.4 | 8.7±11.1 |
+| a000_imp | 0.0 | improvement | 87.5±0.3 | 88.0±0.3 | 0.5±0.1 |
 | **m2grpo N5** | – | – | **67.8±14.8** | – | – |
 
 ## 사전등록 판정
@@ -28,35 +29,49 @@ matched footing = **final%**. NRPO는 best%/drift(=best−final) 부수 기록. 
   - α=a050: imp 85.0 vs lv 60.6  (Δ +24.4)
 
 **P-best** (최적 셀 vs M²GRPO parity):
-  - 최적 셀 = **a050_imp** final% 85.0±1.3
-  - M²GRPO 67.8±14.8  → Δ(best−M²GRPO) = **+17.3**
+  - 최적 셀 = **a000_imp** final% 87.5±0.3
+  - M²GRPO 67.8±14.8  → Δ(best−M²GRPO) = **+19.7**
   - parity(차이 ≤ seed std): **False** | 최적이 현NRPO 초과: **True**
+
+## 귀인 (Δ가 이웃 때문인가, 일반 Δ-shaping 때문인가)
+
+| 셀 | final% |
+|---|--------|
+| neighbor+Δ (a100_imp) | 80.5±3.8 |
+| neighbor+Δ (a050_imp, 최적) | 85.0±1.3 |
+| raw Δ, 이웃X (a000_imp) | 87.5±0.3 |
+| self-baseline+Δ (self_imp) | 87.9±0.3 |
+| self-baseline+level (self_lv) | 86.5±1.7 |
+| M²GRPO (episode self) | 67.8±14.8 |
+
+- raw Δ(이웃X)=87.5 vs neighbor+Δ 최적=85.0 → 차이 -2.5 (클수록 이웃 기여↑, ~0이면 **Δ가 전부, 이웃 무의미**).
+- self+Δ=87.9 vs neighbor+Δ 최적=85.0 → 차이 -2.9 (이웃이 self-baseline 대비 더 주는가).
 
 ---
 
-## 판정 + 정직한 red-team (2026-06-27)
+## 귀인 판정 (2026-06-29) — 이웃 아이디어 종합 반증
 
-**캘리브레이션 확인 ✅**: a100_lv(α=1,level) final 65.7 = denom-swap global 결과(65.7) 재현,
-m2grpo N5 67.8 = 역사적 V N=5 결과 재현 → setup 정상, control·baseline 신뢰 가능.
+| 셀 | final% | 이웃 | 해상도 |
+|----|--------|:---:|:---:|
+| M²GRPO | 67.8±14.8 | ✗ | episode |
+| neighbor+Δ 최적(a050_imp) | 85.0±1.3 | ✓ | step |
+| raw Δ 이웃X(a000_imp) | **87.5±0.3** | ✗ | step |
+| self+Δ(self_imp) | **87.9±0.3** | ✗ | step |
+| self+level(self_lv) | **86.5±1.7** | ✗ | step |
 
-### 사전등록 판정
-- **P-A1 (α-shift 단독) = 약함/미지지**: level에서 α<1은 마진(α=0.75 +2.5, α=0.5 −5.1, α=0 −29.7). **α 단독은 주 레버 아님.**
-- **P-C1 (Δ improvement) = 강하게 지지**: 모든 α에서 imp ≫ level (+14.8 / +14.3 / +24.4). **Δ가 진짜 레버.**
-- **P-best = 사전 천장(parity) 초과**: 최적 a050_imp(α=0.5+Δ) final **85.0±1.3** > M²GRPO 67.8±14.8 (**+17.3**), 현 NRPO 65.7 (**+19.3**). 분산도 훨씬 작음(±1.3 vs ±14.8).
+**결정적 발견:**
+1. **이웃은 레버 아님 — 약간 해로움**: raw Δ(87.5)·self+Δ(87.9) > neighbor+Δ(85.0). 이웃 빼면 더 나음.
+2. **진짜 레버 = step-level credit**: self+level(86.5, step) vs M²GRPO(67.8, episode) = +18.7. 이웃·Δ 없이 step-level만으로 대부분 이득.
+3. Δ는 소폭(+1~2), α-shift는 마진.
 
-### 🚩 red-team — "천장을 넘으면 먼저 confound를 의심하라"
-사전 천장(parity)을 +17 초과 = **축하가 아니라 경보**. 가장 큰 의심:
+→ **a050_imp=85%가 M²GRPO를 이긴 건 이웃이 아니라 step-level 때문.** 귀인 없이 "NRPO 승리" 썼으면 거짓일 뻔(red-team 성공).
 
-1. **레버는 neighbor가 아니라 Δ일 수 있다 (귀인 미완).** improvement 셀은 여전히 neighbor를 쓰지만,
-   **"α=0 + improvement"(raw Δ, 이웃 없음) 셀이 없다.** 그게 ~85%면 → **이웃은 무의미, 순수 Δ-shaping이 전부**
-   → "neighbor-relative가 이긴다"는 *주장 불가*. 그게 나쁘면 → neighbor+Δ 조합이 본질.
-   → **다음 필수 cheap 실험: `a000_imp`(α=0,imp) + 가능하면 `self-baseline+Δ`(M²GRPO식 step-level).**
-2. **Δr은 telescoping → potential-based shaping(Φ=reward).** Σ Δr = r_T − r_0. 즉 C1은 사실상
-   카탈로그 **A3(potential-based shaping)**를 우연히 구현 — 이론적으로 안전·dense라 잘 되는 게 *설명됨*.
-   하지만 이건 **어떤 method든 쓸 수 있는 일반 트릭**이라 NRPO 고유 기여가 아닐 수 있음(M²GRPO+Δ도 오를 것).
-3. **n=3, 단일 과제(V N=5), 의심스러운 저분산**(a075_imp best% std 0.0). 통계검정·seed확장·일반화 전엔 주장 금지.
-4. **eval 무결성 ✅**: eval은 deterministic policy의 formation error 감소(held-out seed)라 advantage와 독립 →
-   85%는 *진짜* 성능. 단 reward≈−formation_error라 Δr이 거의 완벽한 dense progress 신호 → **이 과제 특유일 수 있음.**
+**NRPO/이웃 아이디어 = 종합 반증 (3회):** V원판 패배 + grid 모든 N 패배(trend KILL) + α/Δ로 고쳐도 이웃 무가치. → 이웃-상대 credit 스레드 **종료.**
 
-### 결론
-**Δ(개선 비교)가 V N=5에서 크고 안정적인 이득을 주는 건 진짜.** 하지만 **"NRPO/neighbor가 M²GRPO를 이긴다"는 아직 주장 불가** — 이득이 (a) 이웃 때문인지 (b) Δ-shaping(일반 트릭) 때문인지 **귀인이 안 끝남.** 다음: `a000_imp`(+self-baseline+Δ) 귀인 실험으로 이웃의 순수 기여를 분리 → 이웃이 살아있으면 seed확장+일반화, 아니면 "Δ-shaping" 일반 발견으로 정직하게 재포지셔닝.
+**살아있는 단 하나: "step-level critic-free credit"** (이웃 무관). 단 정직한 단서 2:
+- **KL confound**: self+* = train_nrpo(KL=0.1), M²GRPO = train_m2grpo(KL 없음). step vs episode를 *동일코드·동일KL*로 통제 안 됨 → +18.7 일부는 KL/구현 차이일 수 있음.
+- **과제 특유 의심**: V reward ≈ −(formation error) = eval 지표 음수 → Δr이 거의 완벽한 progress 신호라 step credit이 trivially 정렬. 매끄러운 진척신호 아닌 과제선 미전이 가능.
+
+**다음 (택1):**
+- (P) **step-level pivot**: "step-level self-baseline(critic-free)이 episode-level M²GRPO를 크게 개선"을 *동일 코드·동일 KL*로 통제 검증(episode vs step self-baseline within train_nrpo) + 2nd 과제(reward≠eval-metric)로 일반화. 살면 M²GRPO 비판/개선 논문(이웃 버림).
+- (S) **재평가**: 이웃 죽었고 step-level도 과제특유 의심 → 도메인 전환(외란 regime) 또는 프로젝트 방향 재검토.
