@@ -104,6 +104,8 @@ def compute_nrpo_advantages(
     return_stats: bool = False,  # A3b: True면 (advantages, stats) 반환
     sigma_mode: str = "neighbor",  # 분모 선택: 'neighbor'(기존)|'global'|'fixed'
     sigma_scale: float = None,     # 'fixed' 모드의 상수 스케일(>0)
+    alpha: float = 1.0,            # A1: neighbor-mean 계수. 1.0=기존(common 제거), <1=부분 복원(공통 계수 1−α)
+    signal_mode: str = "level",    # C1: 'level'=r(기존) | 'improvement'=Δr(시간차, backwards-credit 완화)
 ):                                # [G, T, N]  또는 (ndarray, dict)
     """NRPO step-level advantage: 이웃 에이전트 보상 대비 정규화.
 
@@ -130,14 +132,26 @@ def compute_nrpo_advantages(
     advantage 단계에서 직접 클리핑한다.
     """
     G, T, N = rewards.shape
+
+    # C1) 비교 신호 선택: level=r(기존) | improvement=Δr(시간차, t=0은 0)
+    if signal_mode == "level":
+        x = rewards
+    elif signal_mode == "improvement":
+        x = np.zeros_like(rewards)
+        x[:, 1:, :] = rewards[:, 1:, :] - rewards[:, :-1, :]
+    else:
+        raise ValueError(f"Unknown signal_mode: '{signal_mode}'. "
+                         f"Supported: 'level', 'improvement'.")
+
     # 1) 분자(이웃-상대 잔차)와 per-group σ_N 분리 계산
-    residuals      = np.zeros_like(rewards)                      # [G, T, N]  r_i - μ_N
+    #    A1) residual = x_i − α·μ_N(x) → 공통 성분 계수 (1−α) (α<1이면 common 부분 복원)
+    residuals      = np.zeros_like(rewards)                      # [G, T, N]  x_i - α·μ_N
     sigma_neighbor = np.zeros((G, T, N), dtype=np.float64)       # per-(j,t,i) 이웃 std
     for i in range(N):
         nbr_idx = np.where(neighbor_graph[i] > 0)[0]   # [|N(i)|]
-        nbr_r   = rewards[:, :, nbr_idx]                # [G, T, |N(i)|]
-        residuals[:, :, i]      = rewards[:, :, i] - nbr_r.mean(axis=-1)
-        sigma_neighbor[:, :, i] = nbr_r.std(axis=-1)
+        nbr_x   = x[:, :, nbr_idx]                      # [G, T, |N(i)|]
+        residuals[:, :, i]      = x[:, :, i] - alpha * nbr_x.mean(axis=-1)
+        sigma_neighbor[:, :, i] = nbr_x.std(axis=-1)
 
     resid_std = float(residuals.std())  # 배치 잔차 스케일(붕괴 안 함 — 전 (j,t,i) 집계)
 

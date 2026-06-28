@@ -155,6 +155,7 @@ def train(args) -> dict:
     print(f"episodes={args.n_episodes} | G={args.G} | graph={args.graph_type}")
     kl_str = f" | kl_coeff={args.kl_coeff} ref_interval={args.kl_ref_update_interval}" if args.kl_coeff > 0 else ""
     print(f"lr={args.lr} | adv_clip={args.adv_clip}{kl_str}")
+    print(f"sigma_mode={args.sigma_mode} | alpha={args.alpha} | signal_mode={args.signal_mode}")
     print(f"save → {save_dir}")
     print(f"{'='*60}")
 
@@ -236,18 +237,21 @@ def train(args) -> dict:
             if running_scale is None:   # 첫 ep: 배치 스케일로 부트스트랩
                 advantages, adv_stats = compute_nrpo_advantages(
                     buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
-                    return_stats=True, sigma_mode="global")
+                    return_stats=True, sigma_mode="global",
+                    alpha=args.alpha, signal_mode=args.signal_mode)
                 running_scale = adv_stats["resid_std"]
             else:                        # lagging EMA 분모 → 잔차가 줄면 advantage도 0으로
                 advantages, adv_stats = compute_nrpo_advantages(
                     buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
-                    return_stats=True, sigma_mode="fixed", sigma_scale=running_scale)
+                    return_stats=True, sigma_mode="fixed", sigma_scale=running_scale,
+                    alpha=args.alpha, signal_mode=args.signal_mode)
                 running_scale = (args.sigma_ema_decay * running_scale
                                  + (1.0 - args.sigma_ema_decay) * adv_stats["resid_std"])
         else:
             advantages, adv_stats = compute_nrpo_advantages(
                 buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
-                return_stats=True, sigma_mode=args.sigma_mode)
+                return_stats=True, sigma_mode=args.sigma_mode,
+                alpha=args.alpha, signal_mode=args.signal_mode)
 
         # 3. PPO-clip + KL update
         losses = agent.update({
@@ -393,6 +397,11 @@ if __name__ == "__main__":
                         help="advantage 분모: neighbor(기존,붕괴)|global(배치 스칼라)|running(잔차 std EMA)")
     parser.add_argument("--sigma_ema_decay", type=float, default=0.99,
                         help="sigma_mode=running의 EMA decay (클수록 분모가 더 천천히 변함)")
+    parser.add_argument("--alpha", type=float, default=1.0,
+                        help="A1: neighbor-mean 계수. 1.0=기존(common 제거), <1=부분 복원(공통 계수 1−α)")
+    parser.add_argument("--signal_mode", type=str, default="level",
+                        choices=["level", "improvement"],
+                        help="C1: advantage 비교 신호. level=r(기존)|improvement=Δr(시간차, backwards-credit 완화)")
     parser.add_argument("--save_dir",  type=str, default="results/nrpo")
     parser.add_argument("--run_id",   type=str, default=None,
                         help="실험 Run ID (기본: 자동 타임스탬프 YYYY-MM-DD_HH-MM-SS). "

@@ -60,6 +60,7 @@ def _nrpo_args(n_agents, save_dir):
     a.update(dict(
         lr=3e-4, adv_clip=5.0, kl_coeff=0.0, kl_ref_update_interval=50,
         lr_decay=1.0, sigma_mode="global", sigma_ema_decay=0.99,
+        alpha=1.0, signal_mode="level",
     ))
     return argparse.Namespace(**a)
 
