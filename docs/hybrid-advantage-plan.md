@@ -120,3 +120,43 @@ V N=5 ~0.5–0.8h/seed 추정 → ~10 GPU-h, 4-GPU 병렬 ~3h. (`scripts/run_tre
 3. V N=5 2×2 factorial(15 run) 실행 → P-B1/2/3 판정.
 
 > 한 줄: **B는 "NRPO가 이긴다"를 살리는 게 아니라, "이웃 신호가 보완으로 쓸모 있나"에 어느 쪽이든 명확한 답을 주는 싼 실험이다.** 쓸모 있으면 정직한 augmentation 논문, 없으면 NRPO 코어의 깔끔한 종료.
+
+---
+
+## 부록 — 대화 기록 (Q&A, 2026-06-27)
+
+> tmux 스크롤백이 안 보여 대화 내용을 파일로 보존. 방향 B 결정 시 핵심 문답.
+
+### Q. "B 방향으로 하면 NRPO가 M²GRPO를 성능에서 넘어선다고 주장할 수 있는 건가?"
+
+**A. 아니다 — "NRPO(이웃-only)가 M²GRPO를 이긴다"는 B로도 주장할 수 없다.**
+
+1. **"NRPO(이웃-only) > M²GRPO" 주장은 이미 죽었다** (모든 footing·모든 N). B로도 못 살린다.
+2. 하이브리드는 구조적으로 **`M²GRPO self-baseline` + `β·이웃 항`** = **M²GRPO를 *품고* 한 항을 더한 것.**
+   그래서 잘 돼도 **주어가 "NRPO"가 아니다.**
+3. B 성공 시 **정직하게 할 수 있는 유일한 주장**:
+   > "episode-level self-baseline(M²GRPO)에 **step-level neighbor 항을 더하면 개선된다**
+   > = neighbor 신호는 *대체*가 아니라 *보완(augmentation)* 으로 가치가 있다."
+4. 그 주장조차 ① 의미 있는 margin ② **ablation으로 '개선이 이웃 항 때문'임을 분리**
+   ③ matched compute 를 다 통과해야 한다. 아니면 "M²GRPO + 튜닝 노브 하나" 한 방에 무너진다.
+5. **이웃 항이 분산만 더해 오히려 해로울 수도 있다** → 그러면 NRPO 코어(분자 fix 포함)의
+   **깔끔한 사망 선고** = 그것도 가치 있는 음성 결과.
+6. **한 줄**: 기여 성격이 "이기는 새 알고리즘" → "보완적 credit 신호"로 **축소**. 그게 B의 정직한 천장.
+   (단 "critic-free" 정체성은 살아남는다 — self-baseline도 이웃도 critic 없음. 죽는 건 "이웃-only"뿐.)
+
+### 왜 굳이 B를 하나
+B는 "NRPO 승리"를 살리려는 게 아니라, **"이웃 신호가 보완으로 쓸모 있나"에 어느 쪽이든
+명확한 답을 주는 싼 실험**이라서다.
+- 쓸모 있음 → 정직한 augmentation 논문 + 방향 A(외란 과제)로 확장.
+- 쓸모 없음 → NRPO 코어(분자 fix까지)의 깔끔한 종료 근거.
+
+### 직전까지의 경위 (맥락)
+- trend-test 36/36 완주 → **KILL**: Δ(NRPO−M²GRPO) final% = {−17.8,−22.6,−1.9,−16.0}(N=5→50). (`docs/trend-phase1-results.md`)
+- 근본 원인: **결함은 분모(σ) 아니라 분자.** Laplacian 분자가 common mode(과제 목적)를 제거 →
+  differential(등수)만 남아 credit 역방향/소멸(=SD), N 무관. (직관 해설 `docs/nrpo-rootcause-explained-ko.md`)
+- → 분자에 common mode 복원 = 하이브리드(이 문서 본문).
+
+### 다음 액션 (재확인)
+1. TDD: `tests/test_hybrid.py` (β=0 동일성 + common-mode 회복 불변식) → FAIL 확인.
+2. `compute_hybrid_advantages` + `train_nrpo.py --advantage_mode/--beta/--self_level` 구현 → PASS.
+3. V N=5 2×2 factorial(15 run, ~10 GPU-h) → P-B1/2/3 판정 → Go/Pivot/Kill.
