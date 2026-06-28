@@ -157,7 +157,7 @@ def train(args) -> dict:
     print(f"episodes={args.n_episodes} | G={args.G} | graph={args.graph_type}")
     kl_str = f" | kl_coeff={args.kl_coeff} ref_interval={args.kl_ref_update_interval}" if args.kl_coeff > 0 else ""
     print(f"lr={args.lr} | adv_clip={args.adv_clip}{kl_str}")
-    print(f"baseline={args.baseline} | sigma_mode={args.sigma_mode} | alpha={args.alpha} | signal_mode={args.signal_mode}")
+    print(f"baseline={args.baseline} | self_level={args.self_level} | sigma_mode={args.sigma_mode} | alpha={args.alpha} | signal_mode={args.signal_mode}")
     print(f"save → {save_dir}")
     print(f"{'='*60}")
 
@@ -239,7 +239,7 @@ def train(args) -> dict:
         if args.baseline == "self":
             advantages, adv_stats = compute_self_advantages(
                 buf["rewards"], eps=1e-8, adv_clip=args.adv_clip,
-                return_stats=True, signal_mode=args.signal_mode)
+                return_stats=True, signal_mode=args.signal_mode, self_level=args.self_level)
         elif args.sigma_mode == "running":
             if running_scale is None:   # 첫 ep: 배치 스케일로 부트스트랩
                 advantages, adv_stats = compute_nrpo_advantages(
@@ -412,7 +412,10 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", type=str, default="neighbor",
                         choices=["neighbor", "self"],
                         help="baseline 종류: neighbor(기존, 이웃-상대)|self(M²GRPO식 G축 self-baseline, 귀인 실험). "
-                             "self는 alpha/sigma_mode 무시(자체 G축 z-score), signal_mode만 사용")
+                             "self는 alpha/sigma_mode 무시(자체 G축 z-score), signal_mode/self_level 사용")
+    parser.add_argument("--self_level", type=str, default="step",
+                        choices=["step", "episode"],
+                        help="baseline=self일 때 credit 해상도: step(per-step dense)|episode(M²GRPO식, 통제비교용)")
     parser.add_argument("--save_dir",  type=str, default="results/nrpo")
     parser.add_argument("--run_id",   type=str, default=None,
                         help="실험 Run ID (기본: 자동 타임스탬프 YYYY-MM-DD_HH-MM-SS). "

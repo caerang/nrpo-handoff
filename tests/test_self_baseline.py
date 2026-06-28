@@ -71,3 +71,35 @@ def test_invalid_signal_mode_raises():
     r = np.zeros((2, 3, 3), dtype=np.float32)
     with pytest.raises(ValueError):
         _self(r, signal_mode="nope")
+
+
+# ── self_level='episode' (통제 비교용: episode-level self-baseline) ──────────────
+def test_episode_default_is_step_backcompat():
+    """self_level 기본='step' → 기존 동작 불변 (per-(t,i) z-score)."""
+    rng = np.random.default_rng(10)
+    r = rng.standard_normal((6, 5, 3)).astype(np.float32)
+    a_def = _self(r, signal_mode="level")
+    a_step = _self(r, signal_mode="level", self_level="step")
+    assert np.array_equal(a_def, a_step)
+
+
+def test_episode_constant_over_time():
+    """self_level='episode' → 한 에피소드 내 모든 t가 동일 advantage(broadcast)."""
+    rng = np.random.default_rng(11)
+    r = rng.standard_normal((6, 7, 3)).astype(np.float32)
+    a = _self(r, signal_mode="level", self_level="episode")
+    # 각 (g,i)에서 t축 분산 0
+    assert np.allclose(a.std(axis=1), 0.0, atol=1e-5), "episode 모드인데 t에 따라 advantage가 변함"
+
+
+def test_episode_zero_mean_across_G():
+    rng = np.random.default_rng(12)
+    r = rng.standard_normal((8, 5, 3)).astype(np.float32)
+    a = _self(r, signal_mode="level", self_level="episode")
+    assert np.allclose(a.mean(axis=0), 0.0, atol=1e-4), "episode self-baseline G축 평균이 0 아님"
+
+
+def test_invalid_self_level_raises():
+    r = np.zeros((2, 3, 3), dtype=np.float32)
+    with pytest.raises(ValueError):
+        _self(r, self_level="nope")

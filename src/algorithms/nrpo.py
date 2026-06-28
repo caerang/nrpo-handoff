@@ -194,15 +194,16 @@ def compute_self_advantages(
     adv_clip: float = 10.0,
     return_stats: bool = False,
     signal_mode: str = "level",
+    self_level: str = "step",    # 'step'=per-(t,i) z-score | 'episode'=episode return z-score(=M²GRPO식)
 ):
-    """self-baseline step-level advantage (M²GRPO식, 이웃 아님) — 귀인 실험 2.
+    """self-baseline advantage (M²GRPO식 G축 비교, 이웃 아님) — 귀인/통제 실험.
 
-    각 (t,i)에서 G개 병렬 env 축으로 z-score (이웃 정보 0):
-      x = r(level) | Δr(improvement, t=0=0)
-      A[g,t,i] = (x[g,t,i] − mean_g x[:,t,i]) / (std_g x[:,t,i] + ε)
+    x = r(level) | Δr(improvement, t=0=0). G개 병렬 env 축으로 z-score.
+      self_level='step'    : A[g,t,i] = (x − mean_g x)/(std_g + ε)  per-(t,i)  [dense step credit]
+      self_level='episode' : R[g,i]=Σ_t x; A[g,i]=(R − mean_g R)/(std_g + ε), 전 step에 broadcast
+                             → **train_nrpo 내부에서 step vs episode를 동일 KL·코드로 통제 비교**.
 
-    neighbor+Δ(compute_nrpo_advantages, signal='improvement')와 비교 → 이웃의 순수 기여 분리.
-    ("Δ가 *이웃이 아닌* self-baseline으로도 통하면 이웃은 본질이 아니다.")
+    'episode'+'level'은 train_nrpo로 돌리면 M²GRPO와 동일 advantage(단 KL=train 설정) → KL confound 통제용.
     """
     G, T, N = rewards.shape
     if signal_mode == "level":
@@ -214,9 +215,21 @@ def compute_self_advantages(
         raise ValueError(f"Unknown signal_mode: '{signal_mode}'. "
                          f"Supported: 'level', 'improvement'.")
 
-    mean_g = x.mean(axis=0, keepdims=True)          # [1, T, N]  self(다른 env) 평균
-    std_g  = x.std(axis=0, keepdims=True)           # [1, T, N]
-    advantages = (x - mean_g) / (std_g + eps)
+    if self_level == "step":
+        mean_g = x.mean(axis=0, keepdims=True)          # [1, T, N]
+        std_g  = x.std(axis=0, keepdims=True)
+        advantages = (x - mean_g) / (std_g + eps)
+        resid = x - mean_g
+    elif self_level == "episode":
+        R = x.sum(axis=1)                                # [G, N]  episode 집계
+        mean_g = R.mean(axis=0, keepdims=True)          # [1, N]
+        std_g  = R.std(axis=0, keepdims=True)
+        A_ep = (R - mean_g) / (std_g + eps)             # [G, N]
+        advantages = np.broadcast_to(A_ep[:, None, :], (G, T, N)).copy()
+        resid = R - mean_g
+    else:
+        raise ValueError(f"Unknown self_level: '{self_level}'. Supported: 'step', 'episode'.")
+
     if adv_clip > 0:
         advantages = np.clip(advantages, -adv_clip, adv_clip)
     advantages = advantages.astype(np.float32)
@@ -225,7 +238,7 @@ def compute_self_advantages(
         stats = {
             "nbr_sigma":  float("nan"),               # 이웃 없음
             "adv_std":    float(advantages.std()),
-            "resid_std":  float((x - mean_g).std()),
+            "resid_std":  float(resid.std()),
             "scale_used": float(std_g.mean()),
         }
         return advantages, stats
