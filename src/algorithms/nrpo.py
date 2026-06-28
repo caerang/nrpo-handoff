@@ -188,6 +188,50 @@ def compute_nrpo_advantages(
     return advantages
 
 
+def compute_self_advantages(
+    rewards: np.ndarray,         # [G, T, N]
+    eps: float = 1e-8,
+    adv_clip: float = 10.0,
+    return_stats: bool = False,
+    signal_mode: str = "level",
+):
+    """self-baseline step-level advantage (M²GRPO식, 이웃 아님) — 귀인 실험 2.
+
+    각 (t,i)에서 G개 병렬 env 축으로 z-score (이웃 정보 0):
+      x = r(level) | Δr(improvement, t=0=0)
+      A[g,t,i] = (x[g,t,i] − mean_g x[:,t,i]) / (std_g x[:,t,i] + ε)
+
+    neighbor+Δ(compute_nrpo_advantages, signal='improvement')와 비교 → 이웃의 순수 기여 분리.
+    ("Δ가 *이웃이 아닌* self-baseline으로도 통하면 이웃은 본질이 아니다.")
+    """
+    G, T, N = rewards.shape
+    if signal_mode == "level":
+        x = rewards
+    elif signal_mode == "improvement":
+        x = np.zeros_like(rewards)
+        x[:, 1:, :] = rewards[:, 1:, :] - rewards[:, :-1, :]
+    else:
+        raise ValueError(f"Unknown signal_mode: '{signal_mode}'. "
+                         f"Supported: 'level', 'improvement'.")
+
+    mean_g = x.mean(axis=0, keepdims=True)          # [1, T, N]  self(다른 env) 평균
+    std_g  = x.std(axis=0, keepdims=True)           # [1, T, N]
+    advantages = (x - mean_g) / (std_g + eps)
+    if adv_clip > 0:
+        advantages = np.clip(advantages, -adv_clip, adv_clip)
+    advantages = advantages.astype(np.float32)
+
+    if return_stats:
+        stats = {
+            "nbr_sigma":  float("nan"),               # 이웃 없음
+            "adv_std":    float(advantages.std()),
+            "resid_std":  float((x - mean_g).std()),
+            "scale_used": float(std_g.mean()),
+        }
+        return advantages, stats
+    return advantages
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # NRPO 클래스
 # ──────────────────────────────────────────────────────────────────────────────

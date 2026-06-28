@@ -39,7 +39,9 @@ from torch.utils.tensorboard import SummaryWriter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
 
 from src.envs import VFormationEnv
-from src.algorithms.nrpo import NRPO, make_neighbor_graph, compute_nrpo_advantages
+from src.algorithms.nrpo import (
+    NRPO, make_neighbor_graph, compute_nrpo_advantages, compute_self_advantages,
+)
 from src.utils.parallel_envs import collect_parallel_rollouts
 from src.utils.running_stats import RunningMeanStd
 
@@ -155,7 +157,7 @@ def train(args) -> dict:
     print(f"episodes={args.n_episodes} | G={args.G} | graph={args.graph_type}")
     kl_str = f" | kl_coeff={args.kl_coeff} ref_interval={args.kl_ref_update_interval}" if args.kl_coeff > 0 else ""
     print(f"lr={args.lr} | adv_clip={args.adv_clip}{kl_str}")
-    print(f"sigma_mode={args.sigma_mode} | alpha={args.alpha} | signal_mode={args.signal_mode}")
+    print(f"baseline={args.baseline} | sigma_mode={args.sigma_mode} | alpha={args.alpha} | signal_mode={args.signal_mode}")
     print(f"save → {save_dir}")
     print(f"{'='*60}")
 
@@ -231,9 +233,14 @@ def train(args) -> dict:
         # obs_rms 업데이트
         obs_rms.update(buf["raw_obs"].reshape(-1, envs[0].obs_dim))
 
-        # 2. NRPO advantage: 분자=이웃-상대 잔차, 분모=sigma_mode로 선택
-        #    neighbor(기존, 붕괴) | global(배치 스칼라) | running(잔차 std의 EMA, 붕괴 안 함→drift 억제)
-        if args.sigma_mode == "running":
+        # 2. advantage 계산
+        #    baseline=self: M²GRPO식 G축 self-baseline (이웃 없음, 귀인 실험용)
+        #    baseline=neighbor(기존): 이웃-상대 잔차, 분모=sigma_mode로 선택
+        if args.baseline == "self":
+            advantages, adv_stats = compute_self_advantages(
+                buf["rewards"], eps=1e-8, adv_clip=args.adv_clip,
+                return_stats=True, signal_mode=args.signal_mode)
+        elif args.sigma_mode == "running":
             if running_scale is None:   # 첫 ep: 배치 스케일로 부트스트랩
                 advantages, adv_stats = compute_nrpo_advantages(
                     buf["rewards"], neighbor_graph, eps=1e-8, adv_clip=args.adv_clip,
@@ -402,6 +409,10 @@ if __name__ == "__main__":
     parser.add_argument("--signal_mode", type=str, default="level",
                         choices=["level", "improvement"],
                         help="C1: advantage 비교 신호. level=r(기존)|improvement=Δr(시간차, backwards-credit 완화)")
+    parser.add_argument("--baseline", type=str, default="neighbor",
+                        choices=["neighbor", "self"],
+                        help="baseline 종류: neighbor(기존, 이웃-상대)|self(M²GRPO식 G축 self-baseline, 귀인 실험). "
+                             "self는 alpha/sigma_mode 무시(자체 G축 z-score), signal_mode만 사용")
     parser.add_argument("--save_dir",  type=str, default="results/nrpo")
     parser.add_argument("--run_id",   type=str, default=None,
                         help="실험 Run ID (기본: 자동 타임스탬프 YYYY-MM-DD_HH-MM-SS). "
