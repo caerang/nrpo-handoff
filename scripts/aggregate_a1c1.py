@@ -15,14 +15,24 @@ CELLS = [
     ("a100_lv", 1.0, "level"), ("a075_lv", 0.75, "level"), ("a050_lv", 0.5, "level"),
     ("a100_imp", 1.0, "improvement"), ("a075_imp", 0.75, "improvement"),
     ("a050_imp", 0.5, "improvement"), ("a000_lv", 0.0, "level"),
+    ("a000_imp", 0.0, "improvement"),   # 귀인1: raw Δ, 이웃 없음
 ]
 
 
 def load(method, run_id):
-    j = RES / method / run_id / "experiment_results.json"
-    if not j.exists():
+    """run_id 정확 일치 + per-seed 분리(run_id_s0/s1/s2) 디렉토리를 병합해 seed 수집."""
+    base = RES / method
+    if not base.exists():
         return None
-    return [v for v in json.loads(j.read_text()).values()]
+    seeds = {}
+    for d in sorted(base.glob(f"{run_id}*")):
+        if d.name != run_id and not d.name.startswith(run_id + "_s"):
+            continue
+        j = d / "experiment_results.json"
+        if j.exists():
+            for v in json.loads(j.read_text()).values():
+                seeds[int(v["seed"])] = v
+    return list(seeds.values()) if seeds else None
 
 
 def ms(xs):
@@ -89,6 +99,34 @@ def main():
         P(f"  - M²GRPO {mfin[0]:.1f}±{mfin[1]:.1f}  → Δ(best−M²GRPO) = **{gap:+.1f}**")
         parity = abs(gap) <= max(bf[1], mfin[1])
         P(f"  - parity(차이 ≤ seed std): **{parity}** | 최적이 현NRPO 초과: **{bf[0] > ctrl[0]}**")
+
+    # ── 귀인: Δ의 출처가 이웃인가 일반 Δ-shaping인가 ──
+    P("\n## 귀인 (Δ가 이웃 때문인가, 일반 Δ-shaping 때문인가)\n")
+    def fin_ms(seeds):
+        return ms([s["reduction_final"] for s in seeds]) if seeds else None
+    self_imp = fin_ms(load("nrpo", "self_imp"))
+    self_lv = fin_ms(load("nrpo", "self_lv"))
+    best_nbr = cell_final.get("a050_imp")
+    rows = [
+        ("neighbor+Δ (a100_imp)", cell_final.get("a100_imp")),
+        ("neighbor+Δ (a050_imp, 최적)", best_nbr),
+        ("raw Δ, 이웃X (a000_imp)", cell_final.get("a000_imp")),
+        ("self-baseline+Δ (self_imp)", self_imp),
+        ("self-baseline+level (self_lv)", self_lv),
+        ("M²GRPO (episode self)", mfin),
+    ]
+    P("| 셀 | final% |")
+    P("|---|--------|")
+    for name, v in rows:
+        P(f"| {name} | {v[0]:.1f}±{v[1]:.1f} |" if v else f"| {name} | (대기) |")
+    P("")
+    a000i = cell_final.get("a000_imp")
+    if a000i and best_nbr:
+        P(f"- raw Δ(이웃X)={a000i[0]:.1f} vs neighbor+Δ 최적={best_nbr[0]:.1f} → 차이 {best_nbr[0]-a000i[0]:+.1f} "
+          f"(클수록 이웃 기여↑, ~0이면 **Δ가 전부, 이웃 무의미**).")
+    if self_imp and best_nbr:
+        P(f"- self+Δ={self_imp[0]:.1f} vs neighbor+Δ 최적={best_nbr[0]:.1f} → 차이 {best_nbr[0]-self_imp[0]:+.1f} "
+          f"(이웃이 self-baseline 대비 더 주는가).")
 
     out = ROOT / "docs" / "a1c1-results.md"
     out.write_text("\n".join(lines) + "\n")
