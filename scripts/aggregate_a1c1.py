@@ -106,14 +106,16 @@ def main():
         return ms([s["reduction_final"] for s in seeds]) if seeds else None
     self_imp = fin_ms(load("nrpo", "self_imp"))
     self_lv = fin_ms(load("nrpo", "self_lv"))
+    selfep = fin_ms(load("nrpo", "selfep_lv"))   # 통제: episode-self, 동일 KL/코드
     best_nbr = cell_final.get("a050_imp")
     rows = [
         ("neighbor+Δ (a100_imp)", cell_final.get("a100_imp")),
         ("neighbor+Δ (a050_imp, 최적)", best_nbr),
         ("raw Δ, 이웃X (a000_imp)", cell_final.get("a000_imp")),
-        ("self-baseline+Δ (self_imp)", self_imp),
-        ("self-baseline+level (self_lv)", self_lv),
-        ("M²GRPO (episode self)", mfin),
+        ("self+Δ step (self_imp)", self_imp),
+        ("self+level step (self_lv)", self_lv),
+        ("self+level **episode** (selfep_lv, KL통제)", selfep),
+        ("M²GRPO (episode self, KL없음)", mfin),
     ]
     P("| 셀 | final% |")
     P("|---|--------|")
@@ -127,6 +129,12 @@ def main():
     if self_imp and best_nbr:
         P(f"- self+Δ={self_imp[0]:.1f} vs neighbor+Δ 최적={best_nbr[0]:.1f} → 차이 {best_nbr[0]-self_imp[0]:+.1f} "
           f"(이웃이 self-baseline 대비 더 주는가).")
+    if selfep and self_lv:
+        P(f"- **KL통제 step vs episode**: step({self_lv[0]:.1f}) − episode({selfep[0]:.1f}) = "
+          f"**{self_lv[0]-selfep[0]:+.1f}** (동일 코드·KL → 이게 순수 step-level 효과. 크면 step-level이 진짜 레버).")
+    if selfep and mfin:
+        P(f"- **KL artifact 점검**: episode-self KL통제({selfep[0]:.1f}) vs M²GRPO KL없음({mfin[0]:.1f}) = "
+          f"{selfep[0]-mfin[0]:+.1f} (~0이면 KL 무관=M²GRPO 재현, 크면 KL/구현이 일부 설명).")
 
     out = ROOT / "docs" / "a1c1-results.md"
     out.write_text("\n".join(lines) + "\n")
