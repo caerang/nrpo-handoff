@@ -75,6 +75,7 @@ class VFormationEnv:
         lambda_formation: float = 1.0,
         lambda_collision: float = 5.0,
         lambda_forward: float = 0.1,
+        lambda_disturbance: float = 0.0,  # >0: 공간-공통(common-mode) 보상 외란 강도 (제어 불가)
         formation: str = "v",          # "v" | "grid" (확장형 대형)
         graph_type: str = "full",      # 국소 관측 이웃 선택: "full"|"ring"|"grid"
         k_obs: Optional[int] = None,   # set이면 국소 관측(이웃 k개) → obs_dim=6+4k (N-무관)
@@ -90,6 +91,7 @@ class VFormationEnv:
         self.lambda_formation = lambda_formation
         self.lambda_collision = lambda_collision
         self.lambda_forward = lambda_forward
+        self.lambda_disturbance = lambda_disturbance
 
         # formation offsets (agent0=(0,0) 기준)
         self.formation = formation
@@ -117,6 +119,8 @@ class VFormationEnv:
         self.act_dim = 2
 
         self.rng = np.random.default_rng(seed)
+        # 외란 전용 RNG (동역학 self.rng와 분리 → lambda_disturbance가 dynamics 불변)
+        self.dist_rng = np.random.default_rng(None if seed is None else seed + 12345)
 
         # 상태
         self.positions: np.ndarray = np.zeros((n_agents, 2), dtype=np.float32)
@@ -130,6 +134,7 @@ class VFormationEnv:
     def reset(self, seed: Optional[int] = None) -> Dict[int, np.ndarray]:
         if seed is not None:
             self.rng = np.random.default_rng(seed)
+            self.dist_rng = np.random.default_rng(seed + 12345)
 
         # 리더를 world 중심 근처 임의 위치에 배치
         leader_pos = self.rng.uniform(-2.0, 2.0, size=2).astype(np.float32)
@@ -336,5 +341,13 @@ class VFormationEnv:
             r_forward = self.lambda_forward * self.velocities[i, 0]
 
             rewards[i] = float(r_formation + r_collision + r_forward)
+
+        # 공간-공통(common-mode) 외란: 한 step에서 모든 에이전트에 동일 shock (제어 불가).
+        # 별도 dist_rng → 동역학 불변. neighbor-relative는 이웃평균 빼기로 상쇄(robust),
+        # self-baseline(G축)은 env마다 shock가 달라 swamp → 이론적 이중해리 검증용.
+        if self.lambda_disturbance > 0.0:
+            c = float(self.dist_rng.normal(0.0, 1.0)) * self.lambda_disturbance
+            for i in range(self.n_agents):
+                rewards[i] += c
 
         return rewards

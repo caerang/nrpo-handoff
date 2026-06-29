@@ -163,7 +163,7 @@ def train(args) -> dict:
 
     envs = [
         VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed * 100 + j,
-                      lambda_forward=args.lambda_forward,
+                      lambda_forward=args.lambda_forward, lambda_disturbance=args.lambda_disturbance,
                       formation=args.formation, graph_type=args.graph_type, k_obs=args.k_obs)
         for j in range(args.G)
     ]
@@ -388,6 +388,8 @@ if __name__ == "__main__":
     parser.add_argument("--eval_interval", type=int,   default=50)
     parser.add_argument("--reward_scale",  type=float, default=0.1)
     parser.add_argument("--lambda_forward", type=float, default=0.0)
+    parser.add_argument("--lambda_disturbance", type=float, default=0.0,
+                        help="공간-공통(common-mode) 보상 외란 강도(학습 env만). >0이면 differential-mode regime")
     parser.add_argument("--lr",             type=float, default=3e-4,
                         help="Actor learning rate. 기본 3e-4 (1e-3·5e-4는 entropy 급감·발산)")
     parser.add_argument("--entropy_coeff",  type=float, default=0.0)

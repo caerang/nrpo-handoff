@@ -150,7 +150,7 @@ def train(args) -> dict:
     # G개 병렬 환경: 각자 독립 seed
     envs = [
         VFormationEnv(n_agents=args.n_agents, max_steps=100, seed=args.seed * 100 + j,
-                      lambda_forward=args.lambda_forward,
+                      lambda_forward=args.lambda_forward, lambda_disturbance=args.lambda_disturbance,
                       formation=args.formation, graph_type=args.graph_type, k_obs=args.k_obs)
         for j in range(args.G)
     ]
@@ -308,6 +308,8 @@ if __name__ == "__main__":
     parser.add_argument("--eval_interval", type=int,   default=50)
     parser.add_argument("--reward_scale",  type=float, default=0.1)
     parser.add_argument("--lambda_forward", type=float, default=0.0)
+    parser.add_argument("--lambda_disturbance", type=float, default=0.0,
+                        help="공간-공통(common-mode) 보상 외란 강도(학습 env만). >0이면 differential-mode regime")
     parser.add_argument("--entropy_coeff",  type=float, default=0.0)
     parser.add_argument("--formation",   type=str, default="v",
                         help="대형: 'v'(기존 소규모) | 'grid'(확장형 large-N trend-test)")

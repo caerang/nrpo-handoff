@@ -44,6 +44,7 @@ def _base_args(n_agents: int, save_dir: str) -> dict:
         eval_interval=2,
         reward_scale=0.1,
         lambda_forward=0.0,
+        lambda_disturbance=0.0,
         entropy_coeff=0.0,
         save_dir=save_dir,
         run_id="smoke",
