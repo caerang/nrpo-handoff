@@ -106,7 +106,8 @@ def main():
         return ms([s["reduction_final"] for s in seeds]) if seeds else None
     self_imp = fin_ms(load("nrpo", "self_imp"))
     self_lv = fin_ms(load("nrpo", "self_lv"))
-    selfep = fin_ms(load("nrpo", "selfep_lv"))   # 통제: episode-self, 동일 KL/코드
+    selfep = fin_ms(load("nrpo", "selfep_lv"))         # 통제: episode-self, KL=0.1
+    selfep_nokl = fin_ms(load("nrpo", "selfep_lv_nokl"))  # KL 격리: episode-self, KL=0
     best_nbr = cell_final.get("a050_imp")
     rows = [
         ("neighbor+Δ (a100_imp)", cell_final.get("a100_imp")),
@@ -114,8 +115,9 @@ def main():
         ("raw Δ, 이웃X (a000_imp)", cell_final.get("a000_imp")),
         ("self+Δ step (self_imp)", self_imp),
         ("self+level step (self_lv)", self_lv),
-        ("self+level **episode** (selfep_lv, KL통제)", selfep),
-        ("M²GRPO (episode self, KL없음)", mfin),
+        ("self+level **episode** KL=0.1 (selfep_lv)", selfep),
+        ("self+level episode **KL=0** (selfep_lv_nokl)", selfep_nokl),
+        ("M²GRPO (episode self, KL없음, train_m2grpo)", mfin),
     ]
     P("| 셀 | final% |")
     P("|---|--------|")
@@ -135,6 +137,12 @@ def main():
     if selfep and mfin:
         P(f"- **KL artifact 점검**: episode-self KL통제({selfep[0]:.1f}) vs M²GRPO KL없음({mfin[0]:.1f}) = "
           f"{selfep[0]-mfin[0]:+.1f} (~0이면 KL 무관=M²GRPO 재현, 크면 KL/구현이 일부 설명).")
+    if selfep and selfep_nokl:
+        P(f"- **KL 격리 (결정)**: episode-self KL=0.1({selfep[0]:.1f}) − KL=0({selfep_nokl[0]:.1f}) = "
+          f"**{selfep[0]-selfep_nokl[0]:+.1f}** = KL의 순수 효과 (동일 코드·advantage).")
+    if selfep_nokl and mfin:
+        P(f"- **train 잔차**: episode-self KL=0({selfep_nokl[0]:.1f}) vs M²GRPO({mfin[0]:.1f}) = {selfep_nokl[0]-mfin[0]:+.1f} "
+          f"(KL 빼도 남는 train_nrpo vs train_m2grpo 차이; ~0이면 KL이 전부).")
 
     out = ROOT / "docs" / "a1c1-results.md"
     out.write_text("\n".join(lines) + "\n")

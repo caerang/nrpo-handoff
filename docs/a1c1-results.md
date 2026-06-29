@@ -40,38 +40,30 @@ matched footing = **final%**. NRPO는 best%/drift(=best−final) 부수 기록. 
 | neighbor+Δ (a100_imp) | 80.5±3.8 |
 | neighbor+Δ (a050_imp, 최적) | 85.0±1.3 |
 | raw Δ, 이웃X (a000_imp) | 87.5±0.3 |
-| self-baseline+Δ (self_imp) | 87.9±0.3 |
-| self-baseline+level (self_lv) | 86.5±1.7 |
-| M²GRPO (episode self) | 67.8±14.8 |
+| self+Δ step (self_imp) | 87.9±0.3 |
+| self+level step (self_lv) | 86.5±1.7 |
+| self+level **episode** (selfep_lv, KL통제) | 86.6±0.2 |
+| M²GRPO (episode self, KL없음) | 67.8±14.8 |
 
 - raw Δ(이웃X)=87.5 vs neighbor+Δ 최적=85.0 → 차이 -2.5 (클수록 이웃 기여↑, ~0이면 **Δ가 전부, 이웃 무의미**).
 - self+Δ=87.9 vs neighbor+Δ 최적=85.0 → 차이 -2.9 (이웃이 self-baseline 대비 더 주는가).
+- **KL통제 step vs episode**: step(86.5) − episode(86.6) = **-0.1** (동일 코드·KL → 이게 순수 step-level 효과. 크면 step-level이 진짜 레버).
+- **KL artifact 점검**: episode-self KL통제(86.6) vs M²GRPO KL없음(67.8) = +18.9 (~0이면 KL 무관=M²GRPO 재현, 크면 KL/구현이 일부 설명).
 
 ---
 
-## 귀인 판정 (2026-06-29) — 이웃 아이디어 종합 반증
+## 통제 판정 (2026-06-29) — step-level도 레버 아님, 진짜 차이는 train 설정(KL 유력)
 
-| 셀 | final% | 이웃 | 해상도 |
-|----|--------|:---:|:---:|
-| M²GRPO | 67.8±14.8 | ✗ | episode |
-| neighbor+Δ 최적(a050_imp) | 85.0±1.3 | ✓ | step |
-| raw Δ 이웃X(a000_imp) | **87.5±0.3** | ✗ | step |
-| self+Δ(self_imp) | **87.9±0.3** | ✗ | step |
-| self+level(self_lv) | **86.5±1.7** | ✗ | step |
+| 셀 | final% | baseline | 해상도 | KL | code |
+|----|--------|----------|--------|----|----|
+| self+level **episode** (selfep_lv) | 86.6±0.2 | self | episode | 0.1 | train_nrpo |
+| self+level step (self_lv) | 86.5±1.7 | self | step | 0.1 | train_nrpo |
+| M²GRPO | 67.8±14.8 | self | episode | 0 | train_m2grpo |
 
-**결정적 발견:**
-1. **이웃은 레버 아님 — 약간 해로움**: raw Δ(87.5)·self+Δ(87.9) > neighbor+Δ(85.0). 이웃 빼면 더 나음.
-2. **진짜 레버 = step-level credit**: self+level(86.5, step) vs M²GRPO(67.8, episode) = +18.7. 이웃·Δ 없이 step-level만으로 대부분 이득.
-3. Δ는 소폭(+1~2), α-shift는 마진.
+- **step − episode = −0.1** → **step-level은 레버 아님** (앞선 "step-level +18.7" 해석 **철회**).
+- **selfep_lv(86.6) − M²GRPO(67.8) = +18.9**, 그런데 **둘 다 episode self-baseline** → 차이는 advantage 공식이 아니라 **train_nrpo 설정(KL=0.1 등) vs train_m2grpo(KL 없음).**
+- 같은 train_nrpo+KL서 neighbor+level(65.7) ≪ self(86.5) → self≫neighbor (이웃 재확인 사망). 그러나 M²GRPO가 이미 self라 **M²GRPO 대비 유일 차이 = train 설정.**
 
-→ **a050_imp=85%가 M²GRPO를 이긴 건 이웃이 아니라 step-level 때문.** 귀인 없이 "NRPO 승리" 썼으면 거짓일 뻔(red-team 성공).
+**재해석:** advantage 혁신(neighbor/step/Δ/α) 전부 M²GRPO를 이기는 레버 아님. 85% 이득은 **KL 정규화(유력)** 등 학습 설정에서. → **"M²GRPO+KL"이면 ~86 예상** → 알고리즘 신규성 ≈ 0 수축 위험.
 
-**NRPO/이웃 아이디어 = 종합 반증 (3회):** V원판 패배 + grid 모든 N 패배(trend KILL) + α/Δ로 고쳐도 이웃 무가치. → 이웃-상대 credit 스레드 **종료.**
-
-**살아있는 단 하나: "step-level critic-free credit"** (이웃 무관). 단 정직한 단서 2:
-- **KL confound**: self+* = train_nrpo(KL=0.1), M²GRPO = train_m2grpo(KL 없음). step vs episode를 *동일코드·동일KL*로 통제 안 됨 → +18.7 일부는 KL/구현 차이일 수 있음.
-- **과제 특유 의심**: V reward ≈ −(formation error) = eval 지표 음수 → Δr이 거의 완벽한 progress 신호라 step credit이 trivially 정렬. 매끄러운 진척신호 아닌 과제선 미전이 가능.
-
-**다음 (택1):**
-- (P) **step-level pivot**: "step-level self-baseline(critic-free)이 episode-level M²GRPO를 크게 개선"을 *동일 코드·동일 KL*로 통제 검증(episode vs step self-baseline within train_nrpo) + 2nd 과제(reward≠eval-metric)로 일반화. 살면 M²GRPO 비판/개선 논문(이웃 버림).
-- (S) **재평가**: 이웃 죽었고 step-level도 과제특유 의심 → 도메인 전환(외란 regime) 또는 프로젝트 방향 재검토.
+**결정 테스트(실행 중, detached `selfepnokl`)**: selfep_lv를 **KL=0**으로. ≈67.8이면 **KL이 전부**, ≈86이면 다른 train 요인. run_id selfep_lv_nokl_s*.
