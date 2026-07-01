@@ -2,136 +2,72 @@
 
 **NRPO: Neighbor-Relative Policy Optimization for Swarm Formation Control**
 
-M²GRPO (arXiv:2604.19404)를 formation control task에서 baseline으로 재현하고,  
-이웃 기반 그룹 어드밴티지를 핵심으로 하는 **NRPO** 알고리즘을 개발하는 연구 프로젝트.
+GRPO/M²GRPO(arXiv:2604.19404)의 "그룹"을 *공간 이웃 에이전트*로 재정의한 **NRPO** 알고리즘을,
+V-formation 편대 제어에서 M²GRPO baseline과 공정하게 비교·분석한 연구 프로젝트.
+
+> **주요 결과 (2026-07, 정직한 음성/진단 결과):** NRPO는 에이전트 수 N을 키워도 M²GRPO를
+> **성능에서 넘지 못한다.** 원인은 advantage 분자가 그래프 라플라시안으로 협력 목적(common mode)을
+> *N과 무관하게* 제거하는 구조적 한계이며, 겉보기 이득은 이웃/step-level/KL이 아니라 학습 설정 튜닝에서
+> 온다. 논문/전달 패키지는 [`docs/paper-en/main_v3.pdf`](docs/paper-en/), [`docs/handoff/`](docs/handoff/) 참조.
 
 ---
 
-## 빠른 시작
+## 핵심 결과 요약
 
-### 1. 사전 요구사항
+| # | 실험 | 결과 |
+|---|------|------|
+| E1 | 소규모 V(N=5) 공정 재집계(matched footing) | H1(NRPO 우위) **기각** — best 동률, final 열세, drift 더 큼 |
+| E2 | 분모 σ 교체(neighbor→global) | drift 제거되나 성능 우위 없음 → "분모는 원인 아님" |
+| **E3** | **N-scan (N∈{5,10,20,50}, 희소 국소 그래프)** | **대규모 가설 KILL** — Δ(NRPO−M²GRPO) = {−17.8,−22.6,−1.9,−16.0}, 추세 없음 |
+| E4 | 근본 원인(이론) | 분자 = $(L_{rw}r)_i$, $L_{rw}\mathbf{1}{=}0$ → common mode(협력 목적) 제거, **N-무관 구조적 한계** |
+| E5 | 통제 귀인(V N=5) | 이웃·step·α·KL 전부 레버 아님; M²GRPO 대비 차이는 학습설정(lr/clip) |
+| E6 | 외란 regime | 이중해리 양성처럼 보이나 contrived → 우월성 근거 불채택 |
+| E7 | 선행조사·포지셔닝 | factoredness/difference-reward(Wolpert&Tumer, Agogino&Tumer) 원리의 사례 — novelty 정직 축소 |
+
+> 종합 보고: [`docs/internal-report-nrpo-largeN.md`](docs/internal-report-nrpo-largeN.md) ·
+> 지도교수 전달 요약: [`docs/handoff/01_handoff-summary-for-advisor.md`](docs/handoff/)
+
+---
+
+## 빠른 시작 (Docker)
+
+### 사전 요구사항
 
 | 항목 | 버전 |
 |------|------|
-| NVIDIA Driver | ≥ 550.x (CUDA 12.4 지원) |
-| Docker | ≥ 24.0 |
-| Docker Compose | ≥ 2.20 |
-| NVIDIA Container Toolkit | 설치 필요 (아래 참조) |
+| NVIDIA Driver | ≥ 550.x (CUDA 12.4) |
+| Docker / Compose | ≥ 24.0 / ≥ 2.20 |
+| NVIDIA Container Toolkit | 필요 |
 
-> **네트워크 설정**: `docker-compose.yml`은 `network_mode: host`를 사용합니다.
-> Docker bridge 서브넷이 고갈된 환경에서도 정상 동작하며, 별도 포트 매핑 없이 호스트 포트를 그대로 사용합니다.
+> `docker-compose.yml`은 `network_mode: host` 사용(bridge 서브넷 고갈 환경 대응).
 
-**NVIDIA Container Toolkit 설치** (미설치 시):
+### 서비스 두 개
 
-```bash
-# Ubuntu 22.04 기준
-curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | \
-    sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
-
-curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | \
-    sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
-    sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
-
-sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
-sudo systemctl restart docker
-```
-
----
-
-### 2. Docker 이미지 빌드
+| 서비스 | 용도 | 이미지 |
+|--------|------|--------|
+| `swarm-grpo` | 학습·실험 (GPU) | `swarm-grpo:latest` (Dockerfile) |
+| `latex` | 논문/포스터 PDF 컴파일 (한글 지원 포함) | `swarm-grpo-latex:latest` (Dockerfile.latex) |
 
 ```bash
-# 프로젝트 루트에서 실행
-cd /path/to/swarm-grpo
+# 이미지 빌드 (최초 1회)
+docker compose build            # 학습 이미지
+docker compose build latex      # LaTeX 이미지
 
-# 이미지 빌드 (최초 1회, 약 10–15분 소요)
-docker compose build
-
-# 또는 직접 빌드
-docker build -t swarm-grpo:latest .
-```
-
-빌드 완료 후 확인:
-
-```bash
-docker images | grep swarm-grpo
-```
-
----
-
-### 3. 컨테이너 실행
-
-#### 대화형 세션 (개발 / 실험)
-
-```bash
-# docker-compose로 실행 (권장)
+# 대화형 세션
 docker compose run --rm swarm-grpo bash
 
-# 또는 직접 실행
-docker run --rm -it \
-    --gpus all \
-    --network host \
-    --ipc host \
-    --shm-size 8g \
-    -v $(pwd):/workspace \
-    -w /workspace \
-    swarm-grpo:latest bash
-```
-
-#### 백그라운드 데몬으로 실행
-
-```bash
-docker compose up -d
-docker compose exec swarm-grpo bash
-```
-
-#### 단일 스크립트 실행
-
-```bash
+# 단일 스크립트
 docker compose run --rm swarm-grpo python src/train_mappo.py --seed 0
-# 컨테이너 내부에서 /workspace가 호스트 프로젝트 루트에 해당
 ```
 
----
-
-### 4. 환경 검증
-
-컨테이너 내부에서 실행:
+### 환경 검증
 
 ```bash
-# GPU 인식 확인
-python -c "import torch; print('CUDA:', torch.cuda.is_available()); print('Device:', torch.cuda.get_device_name(0))"
-
-# PettingZoo 확인
-python -c "import pettingzoo; print('PettingZoo:', pettingzoo.__version__)"
-
-# Gymnasium 확인
-python -c "import gymnasium; print('Gymnasium:', gymnasium.__version__)"
+docker compose run --rm swarm-grpo python -c \
+  "import torch; print('CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+docker compose run --rm swarm-grpo python -c \
+  "from src.envs import VFormationEnv; e=VFormationEnv(n_agents=5); print('obs_dim', e.obs_dim)"
 ```
-
-예상 출력:
-```
-CUDA: True
-Device: NVIDIA RTX 6000 Ada Generation
-PettingZoo: 1.24.x
-Gymnasium: 0.29.x
-```
-
----
-
-## 설치된 주요 라이브러리
-
-| 라이브러리 | 버전 | 용도 |
-|-----------|------|------|
-| `torch` | 2.4.0 (CUDA 12.4) | 딥러닝 프레임워크 |
-| `pettingzoo[mpe]` | 1.26.1 | Multi-agent 환경 (MPE `simple_spread` 등) |
-| `gymnasium` | 1.3.0 | RL 환경 표준 인터페이스 |
-| `numpy` | 1.26.4 | 수치 연산 |
-| `matplotlib` | 3.10.9 | 실험 결과 시각화 |
-| `tensorboard` | 2.20.0 | 학습 곡선 로깅 |
-| `seaborn` | 0.13.2 | 통계 시각화 |
-| `tqdm` | ≥ 4.66 | 진행률 표시 |
-| `scipy` | 1.17.1 | 과학 계산 |
 
 ---
 
@@ -139,75 +75,92 @@ Gymnasium: 0.29.x
 
 ```
 swarm-grpo/
-├── Dockerfile
+├── Dockerfile                  # 학습 이미지 (pytorch 2.4.0-cuda12.4)
+├── Dockerfile.latex            # LaTeX 이미지 (kaia.cls + 한글 kotex)
 ├── docker-compose.yml
-├── requirements.txt
-├── README.md
-├── docs/                        # 연구 노트 (논문 분석, 알고리즘 설계)
-│   ├── CLAUDE.md
-│   ├── nrpo-research-proposal.md
-│   ├── m2grpo-formation-baseline-tasks.md
-│   └── quick_review/
-├── src/                         # 소스 코드 (구현 예정)
-│   ├── envs/                    # Formation 환경
-│   ├── algorithms/              # MAPPO, M²GRPO, NRPO
-│   └── utils/                   # 공통 유틸리티
-└── results/                     # 실험 결과 (자동 생성)
-    └── m2grpo_baseline/
+├── src/
+│   ├── envs/v_formation_env.py     # VFormationEnv (V/grid 편대, 국소관측, 외란)
+│   ├── algorithms/                 # mappo.py, m2grpo.py, nrpo.py
+│   ├── train_{mappo,m2grpo,nrpo}.py
+│   └── utils/                      # rollout, parallel_envs, running_stats, experiment_log
+├── tests/                      # 단위테스트 (TDD)
+├── scripts/                    # 실험 런처·집계 (run_trend_phase1.sh, aggregate_*.py 등)
+├── results/                    # 실험 결과 (experiment_results.json, 곡선, 체크포인트)
+└── docs/
+    ├── handoff/                # 지도교수 전달 패키지 (읽는 순서 번호)
+    ├── paper-en/  poster-en/   # 논문(main_v3)·포스터(EN/KO)
+    └── *.md                    # 결과·분석·설계 노트
 ```
 
 ---
 
 ## 실험 실행
 
-### Phase 1 — 환경 검증
+### 개별 알고리즘 학습 (V-formation)
 
 ```bash
-docker compose run --rm swarm-grpo python scripts/verify_env.py
+# MAPPO (참고 baseline, 중앙 critic)
+docker compose run --rm swarm-grpo python src/train_mappo.py --seed 0 --n_agents 5
+
+# M²GRPO (1순위 critic-free baseline)
+docker compose run --rm swarm-grpo python src/train_m2grpo.py --seed 0 --n_agents 5
+
+# NRPO (이웃-상대, +KL)
+docker compose run --rm swarm-grpo python src/train_nrpo.py \
+  --seed 0 --n_agents 5 --sigma_mode global --kl_coeff 0.1 --lr_decay 1.0
 ```
 
-### Phase 2 — MAPPO sanity check
+주요 NRPO 플래그: `--formation {v,grid}`, `--graph_type {full,ring,grid}`, `--k_obs K`(국소관측),
+`--sigma_mode {neighbor,global,running}`, `--alpha`(부분 common 복원), `--signal_mode {level,improvement}`,
+`--baseline {neighbor,self}`, `--lambda_disturbance`(공통 외란).
+
+### N-scan 추세 실험 (E3, 핵심) 및 집계
 
 ```bash
-# seed 0 단독 (약 3분)
-docker compose run --rm swarm-grpo python src/train_mappo.py --seed 0 --n_episodes 500
-
-# 3 seeds 순차 실행 (약 9분)
-docker compose run --rm swarm-grpo bash -c \
-  "for seed in 0 1 2; do python src/train_mappo.py --seed \$seed --n_episodes 500; done"
+# 4-GPU 병렬, detached 권장 (N∈{5,10,20,50} × 3 method × 3 seed)
+docker compose run -d --rm swarm-grpo bash scripts/run_trend_phase1.sh
+# 집계
+python3 scripts/aggregate_trend_phase1.py     # → docs/trend-phase1-results.md
 ```
 
-주요 옵션:
+### 테스트
 
-| 옵션 | 기본값 | 설명 |
-|------|--------|------|
-| `--seed` | 0 | random seed |
-| `--n_episodes` | 500 | 학습 에피소드 수 |
-| `--reward_scale` | 0.01 | 보상 스케일링 (critic 안정화) |
-| `--save_dir` | `results/m2grpo_baseline/mappo` | 결과 저장 경로 |
+```bash
+docker compose run --rm swarm-grpo bash -c "pip install pytest -q; python -m pytest tests/ -q"
+```
 
-결과: `results/m2grpo_baseline/mappo/seed_{N}/learning_curve.png`, `trajectory.png`
+### 논문/포스터 컴파일
+
+```bash
+docker compose run --rm latex bash scripts/compile_latex.sh docs/paper-en main_v3
+docker compose run --rm latex bash scripts/compile_latex.sh docs/poster-en poster.main_v1
+docker compose run --rm latex bash scripts/compile_latex.sh docs/poster-en poster.main_v1.ko  # 한글
+```
 
 ---
 
-## 실험 계획 (m2grpo-formation-baseline-tasks.md 기준)
+## 진행 상태
 
-| Phase | 내용 | 상태 |
-|-------|------|------|
-| **Phase 0** | 환경·의존성 설치 | ✅ 완료 |
-| **Phase 1** | V-formation 환경 구현 | ✅ 완료 |
-| **Phase 2** | MAPPO sanity check | 🔲 실험 실행 필요 |
-| **Phase 3** | MAGRPO 어드밴티지 구현 | 🔲 예정 |
-| **Phase 4** | 실험 실행 + 비교 | 🔲 예정 |
-| **Phase 5** | 디버깅 | 🔲 필요 시 |
-| **Phase 6** | 결과 정리 + NRPO 준비 | 🔲 예정 |
+| Phase / 실험 | 내용 | 상태 |
+|---|---|---|
+| Phase 0–1 | Docker 환경 · VFormationEnv | ✅ |
+| Phase 2–3 | MAPPO · M²GRPO 재현(3 seeds PASS) | ✅ |
+| Phase 4 | NRPO + KL (N=3/5/7) | ✅ |
+| E1–E2 | 공정 재집계 · 분모 교체 | ✅ (H1 기각) |
+| **E3** | **N-scan 대규모 가설 검증** | ✅ **(KILL)** |
+| E4–E5 | 근본 원인(이론) · 통제 귀인 | ✅ |
+| E6–E7 | 외란 regime · 선행조사 | ✅ |
+| 집필 | 정직한 음성/진단 논문(main_v3)·포스터(EN/KO)·전달 패키지 | ✅ |
 
-자세한 내용은 `docs/m2grpo-formation-baseline-tasks.md` 참조.
+> 결론: NRPO의 이웃-상대 credit은 스케일로도 M²GRPO를 넘지 못함(구조적 한계). 정직한 산출 =
+> 음성/진단 결과 + 메커니즘 규명. 상세·다음 수는 `docs/handoff/` 및 `docs/internal-report-nrpo-largeN.md`.
 
 ---
 
 ## 참고 논문
 
-- **M²GRPO**: Feng et al., arXiv:2604.19404 (2026)
-- **GRPO 원조 (DeepSeekMath)**: Shao et al., arXiv:2402.03300 (2024)
-- **MAPPO**: Yu et al., NeurIPS 2021
+- **M²GRPO**: Feng et al., arXiv:2604.19404 (2026) — 1순위 baseline
+- **GRPO (DeepSeekMath)**: Shao et al., arXiv:2402.03300 (2024)
+- **MAPPO**: Yu et al., NeurIPS 2021 — 참고 baseline
+- **Difference reward / factoredness**: Wolpert & Tumer, *Adv. Complex Systems* (2001); Agogino & Tumer, AAMAS (2004) — 진단의 상위 원리
+- **Consensus / Graph Laplacian**: Olfati-Saber & Murray, *IEEE TAC* (2004)

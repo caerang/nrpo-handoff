@@ -1,4 +1,4 @@
-# 지도교수 전달 패키지 (handoff) — swarm-grpo / NRPO
+# swarm-grpo / NRPO 문서 설명
 
 > 파일명 앞 번호 = **읽는 순서**. 현재 결론(정직한 음성/진단 결과)과 **일관된 문서만** 큐레이션했습니다.
 > (옛 "NRPO 승리 / Signal Degradation 핵심 발견" 프레임 문서는 의도적으로 제외.)
