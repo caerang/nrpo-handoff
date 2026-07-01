@@ -1,0 +1,9 @@
+{
+  "0": {
+    "seed": 0,
+    "init_fe_eval": 1.0492968916893006,
+    "final_fe_eval": 0.22229851186275482,
+    "reduction_pct": 78.81452604073561,
+    "passed": true
+  }
+}

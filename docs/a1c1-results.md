@@ -42,28 +42,13 @@ matched footing = **final%**. NRPO는 best%/drift(=best−final) 부수 기록. 
 | raw Δ, 이웃X (a000_imp) | 87.5±0.3 |
 | self+Δ step (self_imp) | 87.9±0.3 |
 | self+level step (self_lv) | 86.5±1.7 |
-| self+level **episode** (selfep_lv, KL통제) | 86.6±0.2 |
-| M²GRPO (episode self, KL없음) | 67.8±14.8 |
+| self+level **episode** KL=0.1 (selfep_lv) | 86.6±0.2 |
+| self+level episode **KL=0** (selfep_lv_nokl) | 83.3±0.4 |
+| M²GRPO (episode self, KL없음, train_m2grpo) | 67.8±14.8 |
 
 - raw Δ(이웃X)=87.5 vs neighbor+Δ 최적=85.0 → 차이 -2.5 (클수록 이웃 기여↑, ~0이면 **Δ가 전부, 이웃 무의미**).
 - self+Δ=87.9 vs neighbor+Δ 최적=85.0 → 차이 -2.9 (이웃이 self-baseline 대비 더 주는가).
 - **KL통제 step vs episode**: step(86.5) − episode(86.6) = **-0.1** (동일 코드·KL → 이게 순수 step-level 효과. 크면 step-level이 진짜 레버).
 - **KL artifact 점검**: episode-self KL통제(86.6) vs M²GRPO KL없음(67.8) = +18.9 (~0이면 KL 무관=M²GRPO 재현, 크면 KL/구현이 일부 설명).
-
----
-
-## 통제 판정 (2026-06-29) — step-level도 레버 아님, 진짜 차이는 train 설정(KL 유력)
-
-| 셀 | final% | baseline | 해상도 | KL | code |
-|----|--------|----------|--------|----|----|
-| self+level **episode** (selfep_lv) | 86.6±0.2 | self | episode | 0.1 | train_nrpo |
-| self+level step (self_lv) | 86.5±1.7 | self | step | 0.1 | train_nrpo |
-| M²GRPO | 67.8±14.8 | self | episode | 0 | train_m2grpo |
-
-- **step − episode = −0.1** → **step-level은 레버 아님** (앞선 "step-level +18.7" 해석 **철회**).
-- **selfep_lv(86.6) − M²GRPO(67.8) = +18.9**, 그런데 **둘 다 episode self-baseline** → 차이는 advantage 공식이 아니라 **train_nrpo 설정(KL=0.1 등) vs train_m2grpo(KL 없음).**
-- 같은 train_nrpo+KL서 neighbor+level(65.7) ≪ self(86.5) → self≫neighbor (이웃 재확인 사망). 그러나 M²GRPO가 이미 self라 **M²GRPO 대비 유일 차이 = train 설정.**
-
-**재해석:** advantage 혁신(neighbor/step/Δ/α) 전부 M²GRPO를 이기는 레버 아님. 85% 이득은 **KL 정규화(유력)** 등 학습 설정에서. → **"M²GRPO+KL"이면 ~86 예상** → 알고리즘 신규성 ≈ 0 수축 위험.
-
-**결정 테스트(실행 중, detached `selfepnokl`)**: selfep_lv를 **KL=0**으로. ≈67.8이면 **KL이 전부**, ≈86이면 다른 train 요인. run_id selfep_lv_nokl_s*.
+- **KL 격리 (결정)**: episode-self KL=0.1(86.6) − KL=0(83.3) = **+3.3** = KL의 순수 효과 (동일 코드·advantage).
+- **train 잔차**: episode-self KL=0(83.3) vs M²GRPO(67.8) = +15.5 (KL 빼도 남는 train_nrpo vs train_m2grpo 차이; ~0이면 KL이 전부).

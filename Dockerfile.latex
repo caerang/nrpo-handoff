@@ -2,6 +2,8 @@
 # 용도: docs/paper-en, docs/poster-en 등 kaia.cls 기반 논문/포스터 PDF 컴파일.
 # kaia.cls 요구 패키지: geometry, times/mathptmx, fix2col, indentfirst, setspace,
 #   array/multirow, hyperref, caption, ifpdf, graphicx (+ amsmath/amssymb/bm).
+# 한국어 원고(docs/poster-en/*.ko.tex, docs/paper-ko): texlive-lang-korean이
+#   kotex.sty + 한글 폰트(nanum/unfonts 등)를 제공 (pdflatex로 한글 조판).
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -13,6 +15,7 @@ RUN apt-get update -qq && \
       texlive-latex-extra \
       texlive-fonts-recommended \
       texlive-bibtex-extra \
+      texlive-lang-korean \
       latexmk \
       poppler-utils \
     && rm -rf /var/lib/apt/lists/*

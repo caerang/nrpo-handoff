@@ -1,0 +1,23 @@
+{
+  "0": {
+    "seed": 0,
+    "init_fe_eval": 0.844117796421051,
+    "final_fe_eval": 0.32795050740242004,
+    "reduction_pct": 61.14872652753442,
+    "passed": true
+  },
+  "1": {
+    "seed": 1,
+    "init_fe_eval": 0.8534036040306091,
+    "final_fe_eval": 0.42161263823509215,
+    "reduction_pct": 50.59633668015259,
+    "passed": true
+  },
+  "2": {
+    "seed": 2,
+    "init_fe_eval": 0.8705644130706787,
+    "final_fe_eval": 0.16669455915689468,
+    "reduction_pct": 80.8521271097979,
+    "passed": true
+  }
+}

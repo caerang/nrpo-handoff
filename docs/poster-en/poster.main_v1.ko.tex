@@ -1,0 +1,98 @@
+% NRPO --- 국내 학술대회 포스터 (KAIA 양식, 한국어판; kotex).
+% poster.main_v1.tex(영문)의 한글본 -- 정직한 음성/진단 결과 포지셔닝.
+% 출력 basename: poster.main_v1.ko  -> poster.main_v1.ko.pdf
+
+\documentclass[nouppercase]{kaia}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{bm}
+\usepackage{kotex}
+
+\title{스케일은 이웃 상대 신용을 구원하지 못한다:\\
+군집 편대 제어를 위한 그룹 상대 정책 최적화의 공통 모드(common-mode) 분석}
+
+\author{First Author}{a}
+\author{Second Author}{a}
+\author{Third Author}{b}
+\affiliation{인공지능학과, 소속기관, 도시, 국가, \{author1, author2\}@email.com}{a}
+\affiliation{로보틱스학과, 소속기관, 도시, 국가, author3@email.com}{b}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+크리틱 없는(critic-free) 그룹 상대(group-relative) 정책 최적화는 가치 함수를 그룹 내 보상 정규화로 대체한다. M\textsuperscript{2}GRPO는 그 그룹을 한 에이전트의 병렬 환경 롤아웃으로 구성한다. 본 연구는 그룹을 \emph{공간 이웃}(spatial neighbors)으로 재정의하고(NRPO; 스텝 단위·에이전트 간 신용 배분) 에이전트 수를 키우면 이 에피소드 단위 self-baseline을 능가하는지 묻는다. 이웃 수 훑기($N\!\in\!\{5,10,20,50\}$, 희소 국소 그래프)에서 답은 부정적이다: 격차가 NRPO 쪽으로 기우는 \emph{추세가 없고}, 가장 큰 $N{=}50$에서도 16\%p 열세로 남는다. 구조적 설명은 다음과 같다. NRPO 어드밴티지의 \emph{분자}는 보상 벡터에 적용된 랜덤워크 그래프 라플라시안으로, 협력 목적이 실린 \emph{공통 모드}(common mode)를 제거하고 \emph{차등 모드}(differential, 등수)만 남긴다; 남은 신호는 목적과 부분적으로만 정렬되어 NRPO를 기준선 아래에 묶는다. $L_{rw}\bm{1}=\bm{0}$은 임의의 그래프·임의의 $N$에서 성립하므로 스케일로는 고칠 수 없다. 본 연구의 기여는 그룹 상대 MARL에 대한 \emph{경고적·재현 가능한 음성 결과}다 --- 그룹을 공간적으로 재정의하는 것은 공통 모드 협력 목적에 대해 막다른 길이며, 겉보기 이득은 이웃 정식화가 아니라 학습 튜닝에서 비롯된다.
+\end{abstract}
+
+\begin{keywords}
+다중 에이전트 강화학습, 군집 편대 제어, 그룹 상대 정책 최적화, 그래프 라플라시안, 신용 배분
+\end{keywords}
+
+\section{요약}
+
+\subsection{문제와 스케일 가설}
+군집 편대 제어는 $N$개 에이전트를 목표 배치로 조정한다(V자 편대를 Dec-POMDP로 모델링). GRPO \cite{deepseekmath}는 그룹 내 리턴 정규화로 가치 함수를 제거하고, M\textsuperscript{2}GRPO \cite{m2grpo}는 그룹을 $G$개 병렬 환경의 한 에이전트로 두어(에피소드 단위·자기 참조) 다중 에이전트 제어로 확장한다. NRPO는 대신 같은 시점의 공간 이웃 $\mathcal{N}(i)$를 그룹으로 둔다(스텝 단위·에이전트 간). 소규모에서 NRPO가 우위를 보이지 못했기에, 우리의 핵심 베팅은 \emph{스케일이 이를 구원한다}는 것이었다 --- 국소 신호는 sharp하게 유지되고 self-baseline은 무뎌진다는 직관. 따라서 비싼 $N{=}1000$ 환경을 짓기 전에 싼 $N\le 50$ 구간에서 추세를 위험우선(risk-first)으로 읽는다.
+
+\subsection{NRPO와 그래프 라플라시안 동치}
+\begin{equation}
+A^i_{j,t} = \frac{r^i_{j,t} - \mu^{\mathcal{N}(i)}_{j,t}}{\sigma^{\mathcal{N}(i)}_{j,t} + \epsilon},
+\qquad
+\mu^{\mathcal{N}(i)}_{j,t} = \frac{1}{|\mathcal{N}(i)|}\sum_{k\in\mathcal{N}(i)} r^k_{j,t}.
+\label{eq:nrpo}
+\end{equation}
+\emph{분자}는 정확히 보상 벡터에 적용된 정규화 랜덤워크 라플라시안이다: $L_{rw}=I-D^{-1}A$에 대해
+\begin{equation}
+r^i-\mu^{\mathcal{N}(i)} = \bigl(L_{rw}\,\bm{r}\bigr)_i,
+\label{eq:lap}
+\end{equation}
+즉 국소 합의 잔차(local consensus residual)의 형태다. 이 항등식은 $L_{rw}$의 정의에서 곧바로 따라 나오며 합의(consensus) 제어에서 표준이다 \cite{olfatisaber}. 우리가 분석하는 것은 그것이 그룹 상대 \emph{신용 배분}에 미치는 결과다.
+
+\subsection{결과: 스케일은 격차를 좁히지 못한다}
+희소 국소 그래프($k{=}4$ 이웃; 관측 차원은 $N$과 무관)에서 각 $N$마다 NRPO와 M\textsuperscript{2}GRPO를 비교한다(시드 3개; 동일 기준 = 학습 종료 시점 편대 오차 감소율). 격차는 $N$이 커져도 \emph{NRPO 쪽으로 기우는 추세가 없다}: $N{=}20$의 근소한 동률이 $N{=}50$에서 $-16.0$으로 되돌아간다(표~\ref{tab:nscan}). $N{=}50$에서 M\textsuperscript{2}GRPO의 시드 분산은 작다($\pm5.1$). 시드가 3개뿐이라 작은 $N$의 격차는 분산 안에 들어가므로, 우리는 주장을 단일 지점이 아니라 \emph{추세}에 둔다 --- 사전 등록한 반증 조건($N{=}50$까지 NRPO 유리로 기우는 추세)은 충족되지 않았다. 동일한 순서(NRPO 비우위)는 소규모 완전 그래프 V자 편대에서도 성립하는데, 이는 같은 과제의 다른 그래프 위상(topology)이다.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|c|c|c|c|}
+\hline
+$N$ & NRPO & M\textsuperscript{2}GRPO & $\Delta=$ NRPO $-$ M\textsuperscript{2}GRPO \\
+\hline\hline
+5  & 39.2 & 57.0 & $-17.8$ \\
+10 & 53.4 & 76.0 & $-22.6$ \\
+20 & 60.0 & 61.9 & $-1.9$ \\
+50 & 57.7 & 73.7 & $-16.0$ \\
+\hline
+\end{tabular}
+\end{center}
+\caption{희소 국소 그래프에서의 이웃 수 훑기(학습 종료 편대 오차 감소율, \%; 시드 3개 평균, $N{=}50$ 표준편차 $\pm5.1$). $N$ 증가에 따라 NRPO 쪽 추세 없음; $N{=}20$의 근소 동률이 $N{=}50$에서 $-16.0$으로 회귀.}
+\label{tab:nscan}
+\end{table}
+
+\subsection{왜 $N$과 무관한가 (메커니즘)}
+보상 벡터를 평균과 그로부터의 편차로 분해한다:
+\begin{equation}
+\bm{r} = \underbrace{\bar r\,\bm{1}}_{\text{공통 모드}} + \underbrace{\tilde{\bm{r}}}_{\text{차등 모드}},
+\qquad \bar r=\tfrac1N\textstyle\sum_i r^i,\;\; \bm{1}^\top\tilde{\bm{r}}=0.
+\end{equation}
+\emph{공통 모드} $\bar r\,\bm{1}$(``팀 전체가 얼마나 잘하는가'')은 협력 목적이 실리는 바로 그 성분이다(모든 에이전트가 슬롯에 가까워지면 각 $r^i$가, 따라서 $\bar r$가 오른다). \emph{차등 모드}는 상대 등수만 담는다. 랜덤워크 라플라시안은 상수 벡터를 영공간(null space)에 가진다,
+\begin{equation}
+L_{rw}\bm{1} = \bm{1}-D^{-1}A\bm{1} = \bm{1}-D^{-1}D\bm{1} = \bm{0}
+\;\;\Longrightarrow\;\; L_{rw}\bm{r} = L_{rw}\tilde{\bm{r}},
+\end{equation}
+따라서 식~\eqref{eq:lap}에 의해 NRPO 어드밴티지는 \emph{협력 목적을 버리고 등수만 남긴다}. 등수는 목적과 \emph{부분적으로만} 상관된다(이웃 대비 자기 오차를 줄이면 보통 절대 오차도 준다). 그래서 NRPO도 학습은 하되(40--60\% 감소 도달) 천장이 낮아지고 드리프트가 더해질 뿐, 신호가 죽지는 않는다. 남은 등수는 대체로 초기 배치가 정하므로, 과도기(transient)에서 신용이 어긋나고 합의 근처에서 소멸한다. 결정적으로, $L_{rw}\bm{1}=\bm{0}$은 \emph{임의의} 연결 그래프와 \emph{임의의} $N$에서 성립한다: 공통 모드 제거는 표본 수가 아니라 연산자의 성질이다. 따라서 어떤 $N$도 이를 고치지 못하며 --- 표~\ref{tab:nscan}의 평평한 추세가 바로 그것이다. 대조적으로 M\textsuperscript{2}GRPO는 에이전트를 자기 자신의 다른 환경 평균과 비교하여 공통 모드를 \emph{보존}하므로 실패하지 않는다.
+
+\subsection{귀인: 이득은 튜닝에서 오며 이웃 아이디어가 아니다}
+V자 편대($N{=}5$)에서의 통제된 귀인은 어떤 레버도 겉보기 우위를 설명하지 못함을 확인한다: 이웃 항을 제거하면 오히려 \emph{낫다}(self-baseline + 스텝 개선 87.9 대 이웃 포함 85.0); 코드와 KL을 고정하면 스텝 대 에피소드 단위 신용 차이는 $-0.1$, KL 항은 $+3.3$에 불과하다; M\textsuperscript{2}GRPO와의 잔여 격차는 평범한 학습 설정(학습률, 클리핑)에서 비롯된다. 이는 위의 구조적 진단을 경험적으로 확인한다 --- 이웃 정식화는 긍정적 기여를 전혀 하지 않는다.
+
+\subsection{관련 연구 및 포지셔닝}
+우리의 진단은 집단 지능(collective-intelligence)·차이 보상(difference-reward) 이론의 \emph{정합성}(factoredness) 원리의 한 사례다 \cite{wolperttumer,difference}: 건전한 사적 보상은 전역 목적과 정렬되어야 하며, 정준적인 정합 해법은 반사실(counterfactual) 차이 보상 $G(\bm{r})-G(\bm{r}-\bm{r}_\eta)$로 에이전트 자신의 기여를 \emph{보존}한다. NRPO의 이웃 평균은 정반대로 --- 이웃을 빼는 것은 다른 에이전트 효과를 제거하는 \emph{학습가능성}(learnability) 동작이며 \emph{정합성}을 깬다. 흔히 두 실패 축이 혼동된다: 전역 보상은 $N$이 커질수록 \emph{학습가능성}을 잃지만(신호가 잡음에 묻힘), 이웃 평균은 \emph{정합성}을 $N$과 무관하게 깬다(라플라시안 영공간 성질). 따라서 우리는 새로운 현상을 주장하지 않는다: 스펙트럼 항등식은 초보적이고 정합성 실패는 고전적이다. 우리의 가치는 경험적·실무적이다 --- 현대 GRPO-MARL 세팅에서 그룹을 공간적으로 재정의하는 것이 공통 모드 목적에 막다른 길임을, 두 실패 축(학습가능성 대 정합성)을 분리하여, 재현 가능하게 보인다.
+
+\subsection{결론}
+스케일은 이웃 상대 신용을 구원하지 못한다: $N\le 50$ 전 구간에서 격차는 NRPO 쪽으로 기우는 추세가 없다. 그룹 상대 MARL에 대한 설계 규칙은 구조적이다 --- \emph{공간적·상대적으로 정의된 그룹은 제어 가능한 목적이 공통 모드에 있을 때 부적절하다}. 정합적 해법(각 에이전트의 자기 기여를 보존하는 반사실)은 분리 가능한 팀 보상에 대해 그 에이전트 자신의 보상, 즉 기존 self-baseline으로 귀착하며, 여기서 공간 이웃은 추가 이점을 주지 못한다.
+
+\textbf{한계.} 근거는 시드 3개·유의성 검정 부재, 그리고 단일 보상 구조(보상 $\approx$ 음의 편대 오차라 목적이 공통 모드에 위치)에 기반한다; 더 엄밀한 통계와 제어 목적이 다른 곳에 있는 과제는 향후 과제다.
+
+% \bibliographystyle은 kaia.cls(plain)가 설정.
+\bibliography{references}
+
+\end{document}

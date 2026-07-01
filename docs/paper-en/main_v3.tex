@@ -1,0 +1,330 @@
+% NRPO --- v3: honest NEGATIVE/DIAGNOSTIC full paper (KAIA format).
+% Repositioned from main.tex/main_v2.tex (the "Signal Degradation + KL recovers parity" framing)
+% to the current finding: scaling N does NOT let neighbor-relative credit beat M2GRPO,
+% the cause is an N-independent common-mode (Laplacian null-space) removal (factoredness violation),
+% and apparent gains are training-configuration artifacts. SD/KL/Laplacian demoted; difference-reward
+% theory (Wolpert&Tumer, Agogino&Tumer) is the umbrella; SD mechanism credited to arXiv:2509.02534.
+
+\documentclass[nouppercase]{kaia}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{bm}
+\usepackage{tikz}
+\usetikzlibrary{matrix,fit,backgrounds,positioning,arrows.meta,decorations.pathreplacing,calc}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\dblfloatpagefraction}{0.7}
+\renewcommand{\textfraction}{0.08}
+
+\title{Scaling Does Not Rescue Neighbor-Relative Credit:\\
+A Common-Mode Analysis of Group-Relative Policy Optimization for Swarm Formation}
+
+\author{First Author}{a}
+\author{Second Author}{a}
+\author{Third Author}{b}
+\affiliation{Department of Artificial Intelligence, Affiliation, City, Country, \{author1, author2\}@email.com}{a}
+\affiliation{Department of Robotics, Affiliation, City, Country, author3@email.com}{b}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Group-relative policy optimization is critic-free: it normalizes rewards within a group instead of learning a value function. M\textsuperscript{2}GRPO groups one agent's parallel-environment rollouts (an episode-level self-baseline); NRPO instead groups an agent's \emph{spatial neighbors} at the same step, giving step-level cross-agent credit. We test whether this redefinition, together with scaling the swarm, lets it surpass the self-baseline. It does not: on a neighbor-count scan ($N\!\in\!\{5,10,20,50\}$, sparse local graphs, three seeds) the gap never trends toward NRPO and stays $16$ points against it at $N{=}50$, failing a pre-registered falsification test. We explain why. The NRPO advantage numerator is the random-walk graph Laplacian, whose null space is the reward's \emph{common mode}---precisely the component carrying the cooperative objective; the operator discards it and keeps only relative rank, so NRPO learns yet is capped. Since $L_{rw}\bm{1}=\bm{0}$ holds for any graph and any $N$, this is a spectral property that no amount of scaling can repair. A controlled attribution further shows the apparent gains come from training configuration, not the neighbor formulation. Our contribution is a reproducible, cautionary negative result for group-relative MARL, with a spectral account of \emph{why} spatial regrouping fails on common-mode objectives---where the neighbor mean is, formally, a non-factored baseline.
+\end{abstract}
+
+\begin{keywords}
+Multi-agent Reinforcement Learning, Swarm Formation Control, Group-Relative Policy Optimization, Graph Laplacian, Credit Assignment
+\end{keywords}
+
+\section{Introduction}
+Swarm formation control---coordinating autonomous agents to maintain target spatial configurations---is fundamental to multi-robot systems. Group Relative Policy Optimization (GRPO) \cite{deepseekmath} removes the value function by normalizing returns within a group of rollouts, and M\textsuperscript{2}GRPO \cite{m2grpo} extends it to cooperative multi-robot control without a critic. Its group, however---the same agent across $G$ parallel environments---ignores inter-agent spatial structure and gives only episode-level credit.
+
+NRPO redefines the comparison group as the spatial neighbors $\mathcal{N}(i)$ at the same instant,
+\begin{equation}
+A^i_{j,t} = \frac{r^i_{j,t} - \mu^{\mathcal{N}(i)}_{j,t}}{\sigma^{\mathcal{N}(i)}_{j,t} + \epsilon},
+\label{eq:nrpo}
+\end{equation}
+yielding step-level, cross-agent credit. At small scale NRPO shows no edge over M\textsuperscript{2}GRPO; the natural hope is that \emph{scale} rescues it---on large, sparse, locally-connected swarms the local signal should stay sharp while the episode-level self-baseline dulls, so the gap should tip toward NRPO as $N$ grows. We test this hypothesis \emph{risk-first}: rather than building an expensive $N{=}1000$ system, we read the trend over $N\le 50$, with a pre-registered falsification condition (a favorable trend by $N{=}50$).
+
+The hypothesis is refuted. The gap never turns favorable and remains $16$ points against NRPO at $N{=}50$. We then explain \emph{why}, and show the explanation is structural rather than incidental: the numerator of \eqref{eq:nrpo} equals the random-walk graph Laplacian applied to the reward vector, $r^i-\mu^{\mathcal{N}(i)}=(L_{rw}\bm{r})_i$, and the Laplacian annihilates the constant (``common'') mode of the reward---precisely the component in which a cooperative formation objective lives. Because $L_{rw}\bm{1}=\bm{0}$ is a spectral property of \emph{any} connected graph, no neighborhood size can recover the discarded objective; the surviving differential mode is only partially aligned with the goal, so NRPO learns partially but is structurally capped. A controlled attribution further shows that the small apparent advantages of step-level or improvement-based variants come from training-configuration tuning, not the neighbor idea.
+
+\noindent\textbf{Contributions.}
+\begin{itemize}
+\item A \textbf{pre-registered scaling refutation}: across $N\!\in\!\{5,10,20,50\}$ on sparse local graphs, neighbor-relative credit shows no favorable trend versus episode-level M\textsuperscript{2}GRPO and trails by $16$ points at $N{=}50$ (Section~\ref{sec:scan}).
+\item A \textbf{mechanistic, $N$-independent explanation}: the neighbor-relative numerator is a graph Laplacian whose null space is exactly the common-mode cooperative objective; common-mode removal is a property of the operator, not the sample size (Section~\ref{sec:mech}).
+\item A \textbf{controlled attribution} isolating each lever (neighbor, step-level, KL): none is the performance source; the residual gap to M\textsuperscript{2}GRPO is a training-configuration artifact (Section~\ref{sec:attr}).
+\item An \textbf{honest positioning} within difference-reward / collective-intelligence theory \cite{wolperttumer,difference}: the neighbor mean is a non-factored baseline, and we separate two commonly conflated failure axes---learnability versus factoredness.
+\end{itemize}
+
+\section{Background}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  agent/.style={circle, draw=black, fill=blue!12, minimum size=6.5mm, inner sep=0pt},
+  leader/.style={circle, draw=black, fill=red!18, minimum size=6.5mm, inner sep=0pt},
+  nbredge/.style={orange!85!black, very thick},
+  glab/.style={align=center, font=\footnotesize}]
+\matrix (M) [matrix of math nodes,
+   nodes={draw=gray!55, minimum size=7mm, anchor=center, inner sep=1pt},
+   column sep=-\pgflinewidth, row sep=-\pgflinewidth]
+{
+  r^{1}_{1} & r^{2}_{1} & \cdots & r^{N}_{1} \\
+  r^{1}_{2} & r^{2}_{2} & \cdots & r^{N}_{2} \\
+  \vdots & \vdots & \ddots & \vdots \\
+  r^{1}_{G} & r^{2}_{G} & \cdots & r^{N}_{G} \\
+};
+\begin{scope}[on background layer]
+  \node[fill=blue!16, inner sep=0pt, fit=(M-1-2)(M-4-2)] {};
+  \node[fill=orange!24, inner sep=0pt, fit=(M-2-1)(M-2-4)] {};
+\end{scope}
+\node[above=2.5mm of M.north, anchor=south] {agents $i=1\dots N\;\rightarrow$};
+\node[rotate=90, anchor=south] at ([xshift=-3mm]M.west) {worlds / steps $\;\downarrow$};
+\node[blue!55!black, glab, below=2mm of M-4-2, anchor=north]
+  {\textbf{M$^2$GRPO} (column)\\ one agent, all $G$ worlds\\ \emph{episode-level, no cross-agent}};
+\node[orange!72!black, glab, right=2mm of M-2-4, anchor=west]
+  {\textbf{NRPO} (row)\\ spatial neighbors,\\ same step\\ \emph{step-level,}\\ \emph{cross-agent}};
+\node[anchor=north, font=\small] at ([yshift=-15mm]M.south) {(a) Comparison group in the reward tensor};
+\begin{scope}[shift={(9.3,-1.0)}]
+  \foreach \dx/\dy/\op in {0.55/0.40/25, 0.30/0.20/45}{
+    \begin{scope}[shift={(\dx,\dy)}, opacity=\op/100]
+      \draw[gray, thick] (0,0)--(-1.15,0.82)--(-2.3,1.64);
+      \draw[gray, thick] (0,0)--(-1.15,-0.82)--(-2.3,-1.64);
+      \foreach \p in {(0,0),(-1.15,0.82),(-2.3,1.64),(-1.15,-0.82),(-2.3,-1.64)}
+        \fill[gray!40] \p circle (2.6mm);
+    \end{scope}}
+  \node[leader] (a0) at (0,0) {\scriptsize $0$};
+  \node[agent]  (a1) at (-1.15,0.82) {\scriptsize $1$};
+  \node[agent]  (a2) at (-2.3,1.64) {\scriptsize $3$};
+  \node[agent]  (a3) at (-1.15,-0.82) {\scriptsize $2$};
+  \node[agent]  (a4) at (-2.3,-1.64) {\scriptsize $4$};
+  \draw[nbredge] (a0)--(a1) (a1)--(a2) (a0)--(a3) (a3)--(a4)
+                 (a0)--(a2) (a0)--(a4) (a1)--(a3);
+  \draw[decorate, decoration={brace, amplitude=4pt}, blue!55!black]
+       (0.75,0.70) -- (0.18,0.12) node[midway, above right=0pt and 1pt, blue!55!black]{$\times\,G$};
+  \node[orange!72!black, font=\footnotesize] at (-1.3,2.45) {NRPO group: neighbors at instant $t$};
+  \node[blue!55!black, font=\footnotesize] at (1.05,-1.25) {M$^2$GRPO: same agent across worlds};
+  \node[anchor=north, font=\small] at (-1.0,-2.65) {(b) V-formation: what ``row = neighbors'' means};
+\end{scope}
+\end{tikzpicture}
+\caption{Comparison-group structure. (a) In the reward tensor (agents $\times$ parallel worlds/steps), M\textsuperscript{2}GRPO normalizes \emph{column-wise} (one agent across $G$ worlds; episode-level, no inter-agent comparison); NRPO normalizes \emph{row-wise} (spatial neighbors at one step; step-level, cross-agent). (b) An NRPO row is physically neighboring agents at instant $t$ (orange edges); an M\textsuperscript{2}GRPO column is the same agent across $G$ worlds.}
+\label{fig:concept}
+\end{figure*}
+
+\subsection{V-Formation Control as a Dec-POMDP}
+We model V-formation as a decentralized partially observable MDP $\langle \mathcal{S}, \{\mathcal{O}_i\}, \{\mathcal{A}_i\}, \mathcal{T}, \{r_i\}, \gamma \rangle$ with $N$ agents; $\mathcal{N}(i)$ is the spatial-neighbor set, $d_i=|\mathcal{N}(i)|$ the degree, $G$ the number of parallel environments, $T$ the horizon. The observation $o^i = [\text{pos}_i, \text{vel}_i, \text{goal}_i, \{\text{rel\_pos}_{ij}\}, \{\text{rel\_vel}_{ij}\}]$ has dimension $6+4d_i$ (full graph) or $6+4k$ under a sparse $k$-neighbor graph; the action is a continuous force $(f_x,f_y)\in[-1,1]^2$. The reward is
+\begin{equation}
+r^i_t = -\lambda_1 \lVert p^i_t - p^{i,*}_t \rVert - \lambda_2 \, \mathbb{1}[d_{ij} < d_{\min}],
+\label{eq:reward}
+\end{equation}
+with $p^{i,*}$ the formation target; the leader's reward uses mean follower error to prevent outpacing. Because $\lambda_3{=}0$ (no forward term), reward differences arise purely from formation error, so the per-agent reward is essentially the negative of the evaluation metric---a point we return to in the limitations.
+
+\subsection{GRPO and M\textsuperscript{2}GRPO}
+GRPO \cite{deepseekmath} normalizes returns across $G$ rollouts; M\textsuperscript{2}GRPO \cite{m2grpo} extends this per agent,
+\begin{equation}
+A^i_j = \frac{R^i_j - \bar{R}^i}{\mathrm{Std}_i(R) + \epsilon}, \qquad \bar{R}^i = \frac{1}{G}\sum_{j=1}^G R^i_j .
+\end{equation}
+The group is each agent's own $G$ trajectories (a \emph{self}-baseline across environment randomness), not its spatial neighbors; the advantage is episode-level.
+
+\subsection{Graph Laplacian and Consensus}
+For a graph with adjacency $A$ and degree $D$, the random-walk Laplacian $L_{rw}=I-D^{-1}A$ satisfies $(L_{rw}\bm{r})_i = r_i-\mu^{\mathcal{N}(i)}$, and consensus dynamics $\dot{\bm{x}}=-L_{rw}\bm{x}$ drive each agent toward its neighborhood mean \cite{olfatisaber,renbeard}---the backbone of formation control.
+
+\section{NRPO and the Laplacian Interpretation}
+\subsection{Neighbor-Relative Advantage}
+NRPO uses \eqref{eq:nrpo} with a shared Gaussian-MLP policy (hidden $64$, two layers), a PPO-clip objective, and advantage clipping ($5.0$) for numerical stability when $\sigma^{\mathcal{N}(i)}\!\to\!0$. Table~\ref{tab:group} and Figure~\ref{fig:concept} contrast the two group definitions. Unless noted, the denominator uses a global (batch) scale, which removes the variance-collapse pathology discussed in Section~\ref{sec:sd}; an optional analytical Gaussian KL penalty ($\beta$) anchors the policy to a periodically updated reference (Appendix).
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+Property & M\textsuperscript{2}GRPO & NRPO \\
+\hline\hline
+Group & $G$ envs (col.) & neighbors (row) \\
+Granularity & episode return & step reward \\
+Baseline & self-temporal & spatial mean \\
+Critic & none & none \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Group definitions: M\textsuperscript{2}GRPO compares an agent against its own $G$ environments (a self-baseline); NRPO compares it against spatial neighbors at the same step.}
+\label{tab:group}
+\end{table}
+
+\subsection{Laplacian Equivalence (an Interpretation, not a Contribution)}
+For an unweighted undirected graph, $L_{rw}=I-D^{-1}A$ gives directly
+\begin{equation}
+r^i-\mu^{\mathcal{N}(i)} = \Big(r_i - \tfrac{1}{d_i}\!\!\sum_{k\in\mathcal{N}(i)}\!\! r_k\Big) = (L_{rw}\bm{r})_i .
+\label{eq:lap}
+\end{equation}
+This identity is immediate from the definition of $L_{rw}$ and is standard in consensus control \cite{olfatisaber}; we use it only as the lens for the structural analysis below, not as a novel result. Its consequence---which component of the reward the operator discards---is the subject of Section~\ref{sec:mech}.
+
+\section{The Scaling Hypothesis and Its Refutation}
+\label{sec:scan}
+To test whether scale favors neighbor-relative credit, we move to sparse local graphs (grid, $k{=}4$ neighbors; observation dimension $6+4k$ independent of $N$) and scan $N\!\in\!\{5,10,20,50\}$, comparing NRPO against M\textsuperscript{2}GRPO at each $N$ (three seeds; matched footing = final formation-error reduction; $1{,}000$k env-steps). The pre-registered falsification condition is that the gap turns favorable to NRPO by $N{=}50$.
+
+Table~\ref{tab:nscan} and Figure~\ref{fig:nscan} report the outcome. The gap shows \emph{no trend toward NRPO} as $N$ grows: the near-tie at $N{=}20$ reverts to $-16.0$ at $N{=}50$, where M\textsuperscript{2}GRPO's seed variance is small ($\pm5.1$). With three seeds the per-$N$ gaps at small $N$ lie within variance, so we rest the claim on the trend rather than any single point; the falsification condition is unmet. The same ordering (NRPO not ahead) holds in the small-$N$ full-graph V-formation (Section~\ref{sec:exp}, Table~\ref{tab:n5}), a different graph topology of the same task. We therefore close the large-scale hypothesis \emph{without} building an $N{=}1000$ system---the risk-first payoff of reading the cheap trend first.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|c|c|c|c|}
+\hline
+$N$ & NRPO & M\textsuperscript{2}GRPO & $\Delta=$ NRPO $-$ M\textsuperscript{2}GRPO \\
+\hline\hline
+5  & 39.2 & 57.0 & $-17.8$ \\
+10 & 53.4 & 76.0 & $-22.6$ \\
+20 & 60.0 & 61.9 & $-1.9$ \\
+50 & 57.7 & 73.7 & $-16.0$ \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Neighbor-count scan on sparse local graphs (final formation-error reduction, percent; mean over three seeds, $N{=}50$ std $\pm5.1$). No trend toward NRPO as $N$ grows; the $N{=}20$ near-tie reverts to $-16.0$ at $N{=}50$.}
+\label{tab:nscan}
+\end{table}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.78\linewidth]{figs/fig_nscan.pdf}
+\end{center}
+\caption{Final reduction versus $N$ (mean $\pm$ std, three seeds). The shaded gap does not close as $N$ grows: scaling does not rescue neighbor-relative credit.}
+\label{fig:nscan}
+\end{figure}
+
+\section{Why It Is $N$-Independent (Mechanism)}
+\label{sec:mech}
+Decompose the instantaneous reward vector into its mean and the deviation from it:
+\begin{equation}
+\bm{r} = \underbrace{\bar r\,\bm{1}}_{\text{common mode}} + \underbrace{\tilde{\bm{r}}}_{\text{differential mode}},
+\qquad \bar r=\tfrac1N\textstyle\sum_i r^i,\ \ \bm{1}^\top\tilde{\bm{r}}=0.
+\end{equation}
+The \emph{common mode} $\bar r\,\bm{1}$---``how well the whole team is doing''---is exactly where the cooperative objective lives: as all agents approach their slots, every $r^i$ and hence $\bar r$ rises. The \emph{differential mode} carries only relative rank. The random-walk Laplacian has the constant vector in its null space,
+\begin{equation}
+L_{rw}\bm{1} = \bm{1}-D^{-1}A\bm{1} = \bm{1}-D^{-1}D\bm{1} = \bm{0}
+\ \Longrightarrow\ L_{rw}\bm{r}=L_{rw}\tilde{\bm{r}},
+\label{eq:null}
+\end{equation}
+so by \eqref{eq:lap} the NRPO advantage \emph{discards the cooperative objective and keeps only rank}.
+
+\noindent\textbf{Why NRPO still learns, yet is capped.} Rank is only \emph{partially} correlated with the objective (lowering one's error relative to neighbors usually lowers absolute error too), so NRPO does learn---reaching $40$--$60$\% reduction---but with a lowered ceiling and added drift, not a dead signal. The retained rank is largely set by initial placement, so credit is mis-aligned in the transient and vanishes near consensus.
+
+\noindent\textbf{Why $N$ cannot fix it.} Equation~\eqref{eq:null} holds for \emph{any} connected graph and \emph{any} $N$: common-mode removal is a property of the operator, not the sample size. Enlarging the neighborhood does not restore the discarded objective; if anything, larger neighborhoods reach consensus sooner, advancing the onset of the residual drift. This is exactly the flat trend of Table~\ref{tab:nscan}. By contrast, M\textsuperscript{2}GRPO compares an agent to its own other-environment average and so \emph{preserves} the common mode, which is why it does not fail.
+
+\subsection{Signal Degradation as a Symptom (not the Cause)}
+\label{sec:sd}
+A related symptom appears in the \emph{denominator}: as the policy improves, neighbor rewards converge so $\sigma^{\mathcal{N}(i)}\!\to\!0$, and the z-score rescales vanishing differences into $O(1)$ noise that drives drift---a within-group normalizer collapse documented for group-relative estimators \cite{darling} and related to return-normalization collapse \cite{popart}. This drift is real (the unregularized step-level neighbor estimator is its sharpest instance), but it is a \emph{denominator} pathology, separable from the \emph{numerator} defect above: replacing the per-neighbor $\sigma$ with a global batch scale removes the drift yet does \emph{not} change the performance ordering of Table~\ref{tab:nscan}. In other words, fixing the normalizer does not recover the common mode the numerator has already removed---which is why we treat numerator removal, not normalizer collapse, as the cause.
+
+\section{Attribution: The Gains Are Tuning, Not the Neighbor Idea}
+\label{sec:attr}
+If neither scaling nor the denominator is the lever, what about the numerator variants---partial common-mode restoration, improvement ($\Delta$) signals, step-level credit, or KL? A controlled study on V-formation ($N{=}5$), holding code and training configuration fixed, isolates each (Table~\ref{tab:attr}).
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|}
+\hline
+Variant (V-formation, $N{=}5$) & Final\% \\
+\hline\hline
+M\textsuperscript{2}GRPO (episode self, lr 1e-3) & 67.8 \\
+self, episode, KL$=$0 (our code) & 83.3 \\
+self, episode, KL$=$0.1 & 86.6 \\
+self, step, level & 86.5 \\
+self, step, $\Delta$ & 87.9 \\
+neighbor, step, $\Delta$ (best neighbor cell) & 85.0 \\
+raw $\Delta$ (no baseline) & 87.5 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Controlled attribution (final reduction, percent; three seeds, V-formation $N{=}5$). Removing the neighbor term does not hurt: ``raw $\Delta$'' and ``self,$\Delta$'' ($87.5$, $87.9$) match or exceed the best neighbor cell ($85.0$). Step versus episode self-baseline differs by $-0.1$; KL by $+3.3$. The large gap to the published M\textsuperscript{2}GRPO run is a training-configuration effect ($+15.5$ between ``self, episode, KL$=$0'' and M\textsuperscript{2}GRPO at lr 1e-3).}
+\label{tab:attr}
+\end{table}
+
+Three readings follow. \textbf{(i) The neighbor formulation contributes nothing positive:} dropping it (``raw $\Delta$'', ``self,$\Delta$'') matches or beats the best neighbor variant. \textbf{(ii) Step-level credit is not the lever:} holding code and KL fixed, step minus episode self-baseline is $-0.1$. \textbf{(iii) KL is minor:} $+3.3$ between KL$=$0 and KL$=$0.1 for the episode self-baseline. The substantial number---the $+15.5$ between our episode self-baseline (KL$=$0) and the published M\textsuperscript{2}GRPO run---traces to ordinary training settings (learning rate, advantage clipping; the published M\textsuperscript{2}GRPO run at lr~$10^{-3}$ is unstable, $\pm14.8$). Thus the apparent ``win'' of any neighbor variant over M\textsuperscript{2}GRPO is a configuration artifact, consistent with the structural diagnosis: the neighbor numerator adds no aligned signal.
+
+We also tested a constructed regime in which a spatially common disturbance is injected additively into the reward; there the neighbor mean cancels the disturbance \emph{by construction} and appears advantageous. We do not report this as evidence of superiority: the win restates NRPO's definition (it removes exactly what we injected) and vanishes under physically realistic disturbances. It serves only as a causal confirmation that common-mode removal is the operative mechanism.
+
+\section{Experiments}
+\label{sec:exp}
+\subsection{Setup}
+The environment is VFormationEnv ($T{=}100$, $10\,\text{m}\times10\,\text{m}$, $\lambda_1{=}1.0$, $\lambda_2{=}5.0$, $d_{\min}{=}0.3$\,m, $\lambda_3{=}0$). All algorithms share the same MLP actor, so our M\textsuperscript{2}GRPO baseline isolates the advantage rule, not the network (Table~\ref{tab:hp}). Evaluation uses the deterministic policy every 50 episodes over three seeds; all methods are scored on one matched footing (best, last-window, final reductions computed identically; best-to-final drift as their difference). MAPPO, a single-environment method at 50k steps, is a centralized-critic \emph{reference}, not a budget-matched competitor.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|l|c|}
+\hline
+Algorithm & Key hyperparameters & Steps \\
+\hline\hline
+MAPPO & lr 3e-4/3e-3, GAE $\lambda{=}.95$ & 50k \\
+M\textsuperscript{2}GRPO & lr 1e-3, $G{=}10$, Z-score & 1{,}000k \\
+NRPO & lr 3e-4, $G{=}10$, clip 5, $\beta{=}.1$ & 1{,}000k \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Key hyperparameters and per-seed environment-step budgets.}
+\label{tab:hp}
+\end{table}
+
+\subsection{Matched-Footing Comparison at $N=5$ (Full Graph)}
+Table~\ref{tab:n5} confirms that, even in the original small-$N$ full-graph setting, NRPO with KL does \emph{not} surpass the episode-level baseline: their best reductions overlap within seed variance ($72.2\pm6.1$ vs.\ $73.0\pm11.4$), and the baseline leads at the last-window and final points. The earlier impression that NRPO ``won'' was an artifact of comparing NRPO at its best against the baseline at its final---a footing the matched table removes. The drift column quantifies the denominator symptom of Section~\ref{sec:sd}: the unregularized step-level estimator drifts $20.0$ points and KL halves it to $10.7$, still above the $4.6$--$5.2$ baselines.
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+Algorithm & Best & Last & Final & Drift \\
+\hline\hline
+\multicolumn{5}{|l|}{\emph{Critic-free (1000k steps):}} \\
+M\textsuperscript{2}GRPO & 73.0 & \textbf{68.6} & \textbf{67.8} & 5.2 \\
+NRPO (no KL) & 44.9 & 16.0 & 24.9 & 20.0 \\
+NRPO+KL .01 & 44.8 & $-12.3$ & $-15.7$ & 60.5 \\
+NRPO+KL .1 & 72.2 & 61.3 & 61.6 & 10.7 \\
+\hline\hline
+\multicolumn{5}{|l|}{\emph{Reference only --- not budget-matched:}} \\
+MAPPO$^\dagger$ & 68.8 & 63.0 & 64.2 & 4.6 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Matched-footing comparison at $N{=}5$ (mean over three seeds; reductions in percent, drift in points). NRPO+KL is within seed variance of M\textsuperscript{2}GRPO at the best point but trails at last/final. $^\dagger$MAPPO is a 50k-step centralized-critic reference.}
+\label{tab:n5}
+\end{table}
+
+\section{Related Work and Positioning}
+\textbf{Difference rewards and factoredness.} Our diagnosis is an instance of the \emph{factoredness} principle of collective-intelligence and difference-reward theory \cite{wolperttumer,difference}: a sound private reward must stay aligned with the global objective, and the canonical factored fix is the counterfactual difference reward $G(\bm{r})-G(\bm{r}-\bm{r}_\eta)$, which \emph{preserves} an agent's own contribution. The neighbor mean does the opposite---subtracting peers---and is therefore non-factored; COMA \cite{coma} is the modern counterfactual-baseline realization. \textbf{Two failure axes.} Collective-intelligence theory warns that a global reward loses \emph{learnability} (signal-to-noise) as $N$ grows; we isolate a distinct \emph{factoredness} failure that is $N$-independent (a Laplacian null-space property). NRPO pursues learnability (subtracting others' effects) at the cost of factoredness. \textbf{Normalizer collapse.} The denominator symptom we note (Section~\ref{sec:sd}) is the within-group variance collapse documented for group-relative estimators \cite{darling} and akin to return-normalization issues \cite{popart}; we credit it as prior and show it is not the performance lever. \textbf{Multi-agent RL and graph methods.} MAPPO \cite{mappo} and MADDPG \cite{maddpg} use centralized critics; IPPO \cite{ippo} shows decentralized learners can compete; QMIX \cite{qmix} and VDN \cite{vdn} factorize value; DGN \cite{dgn} and MAAC \cite{maac} aggregate over an inter-agent graph for representation. NRPO uses the neighborhood graph to define the advantage baseline rather than the representation, which is precisely what makes it non-factored here. \textbf{GRPO and consensus.} GRPO \cite{deepseekmath} and M\textsuperscript{2}GRPO \cite{m2grpo} define our setting; classical consensus and flocking \cite{olfatisaber,renbeard,reynolds,vasarhelyi} supply the Laplacian interpretation. \textbf{Our contribution} is not a new phenomenon---the spectral identity is elementary and the factoredness failure is classical---but a reproducible, cautionary demonstration, for a modern GRPO-MARL setting, that spatially redefining the group is a dead end on common-mode objectives, with the two failure axes disentangled.
+
+\section{Discussion and Limitations}
+The practical takeaway is a design rule: a spatially or relatively defined comparison group is structurally inappropriate when the controllable objective is common-mode; the factored remedy (a counterfactual preserving each agent's own contribution) reduces, for a separable team reward, to that agent's own reward---i.e.\ the existing self-baseline---so spatial neighbors add no leverage here. \textbf{Limitations.} The evidence rests on three seeds without significance testing, and on a single task family (V-formation) whose reward is essentially the negative of the evaluation metric, placing the objective squarely in the common mode; tasks whose controllable objective lies in the differential mode (e.g., relative-configuration control under a dominant, uncontrollable common disturbance) are exactly where neighbor-relative credit \emph{should} help, and testing that honestly---with a physically realistic disturbance rather than an injected reward term---is the main direction for future work. Tighter statistics and a degree-isolated scan (fixing agent count while varying neighbor degree) are also left to future work.
+
+\section{Conclusion}
+We asked whether redefining a group-relative comparison group as spatial neighbors, and scaling the swarm, lets critic-free credit surpass an episode-level self-baseline. Across $N\le 50$ it does not, with no favorable trend---a pre-registered refutation. The cause is structural and $N$-independent: the neighbor-relative numerator is a graph Laplacian that removes the common mode in which the cooperative objective lives, leaving a differential signal only partially aligned with the goal. A controlled attribution shows the apparent gains are training-configuration artifacts, not the neighbor idea. Positioned within difference-reward theory, the neighbor mean is simply a non-factored baseline; the value of this paper is a precise, reproducible account of when and why spatial regrouping fails, and the separation of learnability from factoredness as distinct failure axes.
+
+\appendix
+\section{Appendix: Analytical KL for log-sigma}
+For a Gaussian policy, the sample-based KL gradient for $\log\sigma_\theta$ vanishes in expectation under the behavior policy ($\mathbb{E}[(a-\mu)^2/\sigma^2]\approx1$ when $\pi_\text{old}\approx\pi_\theta$), whereas the analytical term has gradient $e^{2\delta}-1$ ($\delta=\log\sigma_\theta-\log\sigma_\text{ref}$) that always pulls $\sigma_\theta\to\sigma_\text{ref}$. This is why, in the runs that use it, KL anchors the policy scale; as Section~\ref{sec:attr} shows, its performance effect ($+3.3$) is nonetheless minor relative to training configuration.
+
+% \bibliographystyle is set by kaia.cls (plain).
+\bibliography{references}
+
+\newpage
+\onecolumn
+\begin{center}
+\section*{Summary of this paper}
+\setcounter{subsection}{0}
+\end{center}
+\noindent\fbox{
+\parbox{\textwidth}{
+\begin{quote}
+\subsection{Problem Setup}
+Cooperative swarm formation control (V-formation) is modeled as a Dec-POMDP with $N$ agents. Critic-free group-relative methods such as M\textsuperscript{2}GRPO compare each agent only against its own parallel-environment trajectories (episode-level, self-baseline). NRPO instead compares an agent against its spatial neighbors at the same timestep, asking whether step-level cross-agent credit---and scaling the swarm---surpasses that self-baseline.
+\vspace{0.5\baselineskip}
+\subsection{Finding (Negative) and Mechanism}
+It does not. Across a neighbor-count scan ($N\!\in\!\{5,10,20,50\}$, sparse local graphs) the gap shows no trend toward NRPO and remains $16$ points against it at $N{=}50$, meeting a pre-registered falsification condition. The cause is structural: the NRPO advantage numerator is the random-walk graph Laplacian applied to the reward, which annihilates the \emph{common mode}---the component carrying the cooperative objective---and keeps only the \emph{differential} (rank) mode. Since $L_{rw}\bm{1}=\bm{0}$ holds for any graph and any $N$, no neighborhood size repairs it; the retained signal is only partially aligned with the objective, so NRPO learns ($40$--$60\%$) but is capped below the baseline.
+\vspace{0.5\baselineskip}
+\subsection{Attribution and Positioning}
+A controlled attribution shows none of the levers---neighbor formulation, step-level credit, or KL---is the performance source; the gap to the published M\textsuperscript{2}GRPO run is a training-configuration artifact. Within difference-reward / collective-intelligence theory the neighbor mean is a non-factored baseline; we separate two commonly conflated failure axes (learnability vs.\ factoredness) and credit the within-group normalizer-collapse symptom to prior work.
+\vspace{0.5\baselineskip}
+\subsection{Contribution and Limitations}
+The contribution is a reproducible, cautionary negative result for group-relative MARL with a spectral account of \emph{why} spatial regrouping fails on common-mode objectives. Limitations: three seeds without significance testing and a single reward structure (objective in the common mode); the differential-mode regime where neighbor-relative credit should help, tested with a physical disturbance, is future work.
+\vspace{0.5\baselineskip}
+\end{quote}
+}
+}
+\thispagestyle{empty}
+\end{document}
